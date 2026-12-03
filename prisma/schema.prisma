@@ -1,0 +1,359 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "windows"]
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model BusinessSettings {
+  id                      Int      @id @default(1)
+  businessName            String   @default("My Wholesale Enterprise")
+  legalName               String   @default("")
+  tagline                 String   @default("")
+  gstin                   String   @default("")
+  pan                     String   @default("")
+  stateName               String   @default("Tamil Nadu")
+  stateCode               String   @default("33")
+  address                 String   @default("")
+  city                    String   @default("")
+  pincode                 String   @default("")
+  phone                   String   @default("")
+  email                   String   @default("")
+  website                 String   @default("")
+  bankName                String   @default("")
+  bankAccountNumber       String   @default("")
+  bankIfsc                String   @default("")
+  bankBranch              String   @default("")
+  upiId                   String   @default("")
+  invoicePrefix           String   @default("INV")
+  nextInvoiceNumber       Int      @default(1)
+  purchasePrefix          String   @default("PUR")
+  nextPurchaseNumber      Int      @default(1)
+  paymentPrefix           String   @default("PAY")
+  nextPaymentNumber       Int      @default(1)
+  expensePrefix           String   @default("EXP")
+  nextExpenseNumber       Int      @default(1)
+  financialYearStartMonth Int      @default(4)
+  defaultTerms            String   @default("1. Goods once sold will not be taken back.\n2. Subject to local jurisdiction only.")
+  invoiceFooterNote       String   @default("Thank you for your business!")
+  enableRoundOff          Boolean  @default(true)
+  autoBackupOnExit        Boolean  @default(false)
+  backupRetentionCount    Int      @default(10)
+  updatedAt               DateTime @updatedAt
+}
+
+model Category {
+  id          Int       @id @default(autoincrement())
+  name        String    @unique
+  description String    @default("")
+  isActive    Boolean   @default(true)
+  products    Product[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model Product {
+  id                 Int                @id @default(autoincrement())
+  name               String
+  sku                String             @unique
+  barcode            String             @default("")
+  hsnCode            String             @default("")
+  description        String             @default("")
+  categoryId         Int?
+  category           Category?          @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  unit               String             @default("PCS")
+  purchasePricePaise BigInt             @default(0)
+  sellingPricePaise  BigInt             @default(0)
+  mrpPaise           BigInt?
+  gstBps             Int                @default(1800)
+  stockMilli         Int                @default(0)
+  minStockMilli      Int                @default(5000)
+  isActive           Boolean            @default(true)
+  invoiceItems       SalesInvoiceItem[]
+  purchaseItems      PurchaseItem[]
+  stockMovements     StockMovement[]
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  @@index([name])
+  @@index([categoryId])
+}
+
+model Customer {
+  id                  Int            @id @default(autoincrement())
+  name                String
+  contactPerson       String         @default("")
+  phone               String         @default("")
+  email               String         @default("")
+  gstin               String         @default("")
+  address             String         @default("")
+  city                String         @default("")
+  stateName           String         @default("")
+  stateCode           String         @default("")
+  pincode             String         @default("")
+  openingBalancePaise BigInt         @default(0)
+  creditLimitPaise    BigInt?
+  notes               String         @default("")
+  isActive            Boolean        @default(true)
+  invoices            SalesInvoice[]
+  payments            Payment[]
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  @@index([name])
+}
+
+model Supplier {
+  id                  Int        @id @default(autoincrement())
+  name                String
+  contactPerson       String     @default("")
+  phone               String     @default("")
+  email               String     @default("")
+  gstin               String     @default("")
+  address             String     @default("")
+  city                String     @default("")
+  stateName           String     @default("")
+  stateCode           String     @default("")
+  pincode             String     @default("")
+  openingBalancePaise BigInt     @default(0)
+  notes               String     @default("")
+  isActive            Boolean    @default(true)
+  purchases           Purchase[]
+  payments            Payment[]
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  @@index([name])
+}
+
+model SalesInvoice {
+  id                        Int                 @id @default(autoincrement())
+  invoiceNumber             String              @unique
+  invoiceDate               DateTime
+  dueDate                   DateTime?
+  status                    String              @default("FINALIZED") // DRAFT | FINALIZED | CANCELLED
+  paymentStatus             String              @default("UNPAID")    // UNPAID | PARTIAL | PAID
+  supplyType                String              @default("INTRA_STATE") // INTRA_STATE | INTER_STATE
+  customerId                Int
+  customer                  Customer            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customerName              String
+  customerPhone             String              @default("")
+  customerGstin             String              @default("")
+  customerAddress           String              @default("")
+  customerStateName         String              @default("")
+  customerStateCode         String              @default("")
+  businessNameSnapshot      String              @default("")
+  businessGstinSnapshot     String              @default("")
+  businessAddressSnapshot   String              @default("")
+  businessStateCodeSnapshot String              @default("")
+  subtotalPaise             BigInt              @default(0)
+  discountPaise             BigInt              @default(0)
+  taxablePaise              BigInt              @default(0)
+  cgstPaise                 BigInt              @default(0)
+  sgstPaise                 BigInt              @default(0)
+  igstPaise                 BigInt              @default(0)
+  totalTaxPaise             BigInt              @default(0)
+  roundOffPaise             BigInt              @default(0)
+  grandTotalPaise           BigInt              @default(0)
+  paidPaise                 BigInt              @default(0)
+  balancePaise              BigInt              @default(0)
+  notes                     String              @default("")
+  terms                     String              @default("")
+  cancellationReason        String?
+  cancelledAt               DateTime?
+  items                     SalesInvoiceItem[]
+  paymentAllocations        PaymentAllocation[]
+  createdAt                 DateTime            @default(now())
+  updatedAt                 DateTime            @updatedAt
+
+  @@index([invoiceDate])
+  @@index([customerId])
+  @@index([status])
+}
+
+model SalesInvoiceItem {
+  id                     Int          @id @default(autoincrement())
+  invoiceId              Int
+  invoice                SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  productId              Int
+  product                Product      @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productName            String
+  sku                    String
+  hsnCode                String       @default("")
+  unit                   String       @default("PCS")
+  qtyMilli               Int
+  unitPricePaise         BigInt
+  discountBps            Int          @default(0)
+  discountPaise          BigInt       @default(0)
+  taxablePaise           BigInt
+  gstBps                 Int
+  cgstPaise              BigInt       @default(0)
+  sgstPaise              BigInt       @default(0)
+  igstPaise              BigInt       @default(0)
+  totalTaxPaise          BigInt       @default(0)
+  lineTotalPaise         BigInt
+  costPricePaiseSnapshot BigInt       @default(0)
+
+  @@index([invoiceId])
+  @@index([productId])
+}
+
+model Purchase {
+  id                 Int                 @id @default(autoincrement())
+  purchaseNumber     String              @unique
+  supplierInvoiceNo  String              @default("")
+  purchaseDate       DateTime
+  dueDate            DateTime?
+  status             String              @default("RECEIVED") // DRAFT | RECEIVED | CANCELLED
+  paymentStatus      String              @default("UNPAID")   // UNPAID | PARTIAL | PAID
+  supplyType         String              @default("INTRA_STATE")
+  supplierId         Int
+  supplier           Supplier            @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  supplierName       String
+  supplierGstin      String              @default("")
+  supplierAddress    String              @default("")
+  supplierStateCode  String              @default("")
+  subtotalPaise      BigInt              @default(0)
+  discountPaise      BigInt              @default(0)
+  taxablePaise       BigInt              @default(0)
+  cgstPaise          BigInt              @default(0)
+  sgstPaise          BigInt              @default(0)
+  igstPaise          BigInt              @default(0)
+  totalTaxPaise      BigInt              @default(0)
+  roundOffPaise      BigInt              @default(0)
+  grandTotalPaise    BigInt              @default(0)
+  paidPaise          BigInt              @default(0)
+  balancePaise       BigInt              @default(0)
+  notes              String              @default("")
+  cancellationReason String?
+  cancelledAt        DateTime?
+  items              PurchaseItem[]
+  paymentAllocations PaymentAllocation[]
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@index([purchaseDate])
+  @@index([supplierId])
+  @@index([status])
+}
+
+model PurchaseItem {
+  id             Int      @id @default(autoincrement())
+  purchaseId     Int
+  purchase       Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  productId      Int
+  product        Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productName    String
+  sku            String
+  hsnCode        String   @default("")
+  unit           String   @default("PCS")
+  qtyMilli       Int
+  unitCostPaise  BigInt
+  discountPaise  BigInt   @default(0)
+  taxablePaise   BigInt
+  gstBps         Int
+  cgstPaise      BigInt   @default(0)
+  sgstPaise      BigInt   @default(0)
+  igstPaise      BigInt   @default(0)
+  totalTaxPaise  BigInt   @default(0)
+  lineTotalPaise BigInt
+
+  @@index([purchaseId])
+  @@index([productId])
+}
+
+model StockMovement {
+  id              Int      @id @default(autoincrement())
+  productId       Int
+  product         Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  movementType    String   // PURCHASE_IN | SALE_OUT | SALE_CANCEL_IN | PURCHASE_CANCEL_OUT | ADJUSTMENT_IN | ADJUSTMENT_OUT | OPENING_STOCK
+  qtyChangeMilli  Int
+  beforeMilli     Int
+  afterMilli      Int
+  unitCostPaise   BigInt   @default(0)
+  referenceType   String?  // INVOICE | PURCHASE | MANUAL | OPENING
+  referenceId     Int?
+  referenceNumber String?
+  reason          String?
+  createdAt       DateTime @default(now())
+
+  @@index([productId])
+  @@index([createdAt])
+}
+
+model Payment {
+  id            Int                 @id @default(autoincrement())
+  receiptNumber String              @unique
+  partyType     String              // CUSTOMER | SUPPLIER
+  direction     String              // RECEIVED | PAID
+  customerId    Int?
+  customer      Customer?           @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  supplierId    Int?
+  supplier      Supplier?           @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  paymentDate   DateTime
+  amountPaise   BigInt
+  paymentMode   String              // CASH | UPI | BANK_TRANSFER | CHEQUE | CARD | OTHER
+  referenceNo   String              @default("")
+  notes         String              @default("")
+  status        String              @default("ACTIVE") // ACTIVE | VOIDED
+  voidReason    String?
+  voidedAt      DateTime?
+  allocations   PaymentAllocation[]
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  @@index([paymentDate])
+  @@index([customerId])
+  @@index([supplierId])
+}
+
+model PaymentAllocation {
+  id             Int           @id @default(autoincrement())
+  paymentId      Int
+  payment        Payment       @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  invoiceId      Int?
+  invoice        SalesInvoice? @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  purchaseId     Int?
+  purchase       Purchase?     @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  allocatedPaise BigInt
+  createdAt      DateTime      @default(now())
+
+  @@index([paymentId])
+  @@index([invoiceId])
+  @@index([purchaseId])
+}
+
+model Expense {
+  id            Int      @id @default(autoincrement())
+  expenseNumber String   @unique
+  expenseDate   DateTime
+  category      String
+  title         String
+  vendorName    String   @default("")
+  amountPaise   BigInt
+  gstPaise      BigInt   @default(0)
+  totalPaise    BigInt
+  paymentMode   String
+  referenceNo   String   @default("")
+  notes         String   @default("")
+  status        String   @default("ACTIVE") // ACTIVE | VOIDED
+  voidReason    String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([expenseDate])
+  @@index([category])
+}
+
+model BackupLog {
+  id        Int      @id @default(autoincrement())
+  fileName  String
+  filePath  String
+  sizeBytes BigInt
+  type      String   // MANUAL | AUTO | PRE_RESTORE
+  notes     String?
+  createdAt DateTime @default(now())
+}

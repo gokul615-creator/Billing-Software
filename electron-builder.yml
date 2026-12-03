@@ -1,0 +1,39 @@
+appId: com.vyapardesk.wholesale.billing
+productName: VyaparDesk Wholesale Billing
+copyright: Copyright © 2026 VyaparDesk
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - node_modules/**/*
+  - "!node_modules/.prisma/**"
+  - "!node_modules/@prisma/client/**"
+  - "!node_modules/.cache/**"
+  - "package.json"
+
+extraResources:
+  - from: prisma/migrations
+    to: prisma/migrations
+  - from: node_modules/.prisma
+    to: node_modules/.prisma
+  - from: node_modules/@prisma/client
+    to: node_modules/@prisma/client
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: "WholesaleBilling-Setup.${ext}"
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Wholesale Billing Software

@@ -1,0 +1,507 @@
+import { Prisma } from '@prisma/client';
+import { SalesInvoiceDTO } from '../../shared/types/api';
+import { toPaiseNumber } from '../../shared/utils/currency';
+import {
+  calculateDocumentTotals,
+  calculateLinesWithExtraDiscount,
+  determineSupplyType,
+  formatDocumentNumber,
+} from '../../shared/utils/gst';
+import { formatQty } from '../../shared/utils/quantity';
+import { getDb } from '../database/client';
+import { AppServiceError } from '../ipc/utils';
+
+type InvoiceWithItems = Prisma.SalesInvoiceGetPayload<{
+  include: { items: true };
+}>;
+
+export function mapInvoice(row: InvoiceWithItems): SalesInvoiceDTO {
+  return {
+    id: row.id,
+    invoiceNumber: row.invoiceNumber,
+    invoiceDate: row.invoiceDate.toISOString(),
+    dueDate: row.dueDate ? row.dueDate.toISOString() : null,
+    status: row.status as SalesInvoiceDTO['status'],
+    paymentStatus: row.paymentStatus as SalesInvoiceDTO['paymentStatus'],
+    supplyType: row.supplyType as SalesInvoiceDTO['supplyType'],
+    customerId: row.customerId,
+    customerName: row.customerName,
+    customerPhone: row.customerPhone,
+    customerGstin: row.customerGstin,
+    customerAddress: row.customerAddress,
+    customerStateName: row.customerStateName,
+    customerStateCode: row.customerStateCode,
+    businessNameSnapshot: row.businessNameSnapshot,
+    businessGstinSnapshot: row.businessGstinSnapshot,
+    businessAddressSnapshot: row.businessAddressSnapshot,
+    businessStateCodeSnapshot: row.businessStateCodeSnapshot,
+    subtotalPaise: toPaiseNumber(row.subtotalPaise),
+    discountPaise: toPaiseNumber(row.discountPaise),
+    taxablePaise: toPaiseNumber(row.taxablePaise),
+    cgstPaise: toPaiseNumber(row.cgstPaise),
+    sgstPaise: toPaiseNumber(row.sgstPaise),
+    igstPaise: toPaiseNumber(row.igstPaise),
+    totalTaxPaise: toPaiseNumber(row.totalTaxPaise),
+    roundOffPaise: toPaiseNumber(row.roundOffPaise),
+    grandTotalPaise: toPaiseNumber(row.grandTotalPaise),
+    paidPaise: toPaiseNumber(row.paidPaise),
+    balancePaise: toPaiseNumber(row.balancePaise),
+    notes: row.notes,
+    terms: row.terms,
+    cancellationReason: row.cancellationReason,
+    cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
+    items: row.items.map((item) => ({
+      id: item.id,
+      invoiceId: item.invoiceId,
+      productId: item.productId,
+      productName: item.productName,
+      sku: item.sku,
+      hsnCode: item.hsnCode,
+      unit: item.unit,
+      qtyMilli: item.qtyMilli,
+      unitPricePaise: toPaiseNumber(item.unitPricePaise),
+      discountBps: item.discountBps,
+      discountPaise: toPaiseNumber(item.discountPaise),
+      taxablePaise: toPaiseNumber(item.taxablePaise),
+      gstBps: item.gstBps,
+      cgstPaise: toPaiseNumber(item.cgstPaise),
+      sgstPaise: toPaiseNumber(item.sgstPaise),
+      igstPaise: toPaiseNumber(item.igstPaise),
+      totalTaxPaise: toPaiseNumber(item.totalTaxPaise),
+      lineTotalPaise: toPaiseNumber(item.lineTotalPaise),
+      costPricePaiseSnapshot: toPaiseNumber(item.costPricePaiseSnapshot),
+    })),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export const invoiceService = {
+  async list(filter?: {
+    search?: string;
+    customerId?: number;
+    status?: 'DRAFT' | 'FINALIZED' | 'CANCELLED';
+    paymentStatus?: 'UNPAID' | 'PARTIAL' | 'PAID';
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<SalesInvoiceDTO[]> {
+    const db = getDb();
+    const search = filter?.search?.trim();
+
+    const rows = await db.salesInvoice.findMany({
+      where: {
+        ...(filter?.customerId ? { customerId: filter.customerId } : {}),
+        ...(filter?.status ? { status: filter.status } : {}),
+        ...(filter?.paymentStatus ? { paymentStatus: filter.paymentStatus } : {}),
+        ...(filter?.fromDate || filter?.toDate
+          ? {
+              invoiceDate: {
+                ...(filter.fromDate ? { gte: new Date(`${filter.fromDate.slice(0, 10)}T00:00:00.000Z`) } : {}),
+                ...(filter.toDate ? { lte: new Date(`${filter.toDate.slice(0, 10)}T23:59:59.999Z`) } : {}),
+              },
+            }
+          : {}),
+        ...(search
+          ? {
+              OR: [
+                { invoiceNumber: { contains: search } },
+                { customerName: { contains: search } },
+                { customerGstin: { contains: search } },
+              ],
+            }
+          : {}),
+      },
+      include: { items: true },
+      orderBy: [{ invoiceDate: 'desc' }, { id: 'desc' }],
+    });
+
+    return rows.map(mapInvoice);
+  },
+
+  async getById(id: number): Promise<SalesInvoiceDTO> {
+    const db = getDb();
+    const row = await db.salesInvoice.findUnique({
+      where: { id },
+      include: { items: true },
+    });
+    if (!row) {
+      throw new AppServiceError('NOT_FOUND', 'Sales invoice not found');
+    }
+    return mapInvoice(row);
+  },
+
+  async save(input: {
+    id?: number;
+    customerId: number;
+    invoiceDate: string;
+    dueDate?: string | null;
+    supplyType?: 'INTRA_STATE' | 'INTER_STATE';
+    finalize: boolean;
+    extraDiscountPaise: number;
+    notes: string;
+    terms: string;
+    items: Array<{
+      productId: number;
+      qtyMilli: number;
+      unitPricePaise: number;
+      discountBps: number;
+      discountPaise: number;
+      gstBps: number;
+    }>;
+    initialPayment?: {
+      amountPaise: number;
+      paymentMode: 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE' | 'CARD' | 'OTHER';
+      referenceNo: string;
+      notes: string;
+    };
+  }): Promise<SalesInvoiceDTO> {
+    const db = getDb();
+    const invoiceDate = new Date(input.invoiceDate);
+    const dueDate = input.dueDate ? new Date(input.dueDate) : null;
+
+    const saved = await db.$transaction(async (tx) => {
+      const settings = await tx.businessSettings.upsert({
+        where: { id: 1 },
+        update: {},
+        create: { id: 1 },
+      });
+
+      const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
+      if (!customer) {
+        throw new AppServiceError('NOT_FOUND', 'Selected customer not found');
+      }
+
+      if (input.id) {
+        const existing = await tx.salesInvoice.findUnique({ where: { id: input.id } });
+        if (!existing) {
+          throw new AppServiceError('NOT_FOUND', 'Draft invoice not found');
+        }
+        if (existing.status !== 'DRAFT') {
+          throw new AppServiceError(
+            'IMMUTABLE_RECORD',
+            'Finalized or cancelled invoices cannot be edited.',
+          );
+        }
+      }
+
+      const productIds = [...new Set(input.items.map((i) => i.productId))];
+      const products = await tx.product.findMany({ where: { id: { in: productIds } } });
+      const productMap = new Map(products.map((p) => [p.id, p]));
+
+      // Verify stock availability aggregated by product before finalizing
+      if (input.finalize) {
+        const requestedByProduct = new Map<number, number>();
+        for (const item of input.items) {
+          requestedByProduct.set(
+            item.productId,
+            (requestedByProduct.get(item.productId) ?? 0) + item.qtyMilli,
+          );
+        }
+        for (const [prodId, reqMilli] of requestedByProduct.entries()) {
+          const prod = productMap.get(prodId);
+          if (!prod) {
+            throw new AppServiceError('NOT_FOUND', `Product ID ${prodId} not found`);
+          }
+          if (prod.stockMilli < reqMilli) {
+            throw new AppServiceError(
+              'INSUFFICIENT_STOCK',
+              `Insufficient stock for "${prod.name}". Available: ${formatQty(prod.stockMilli, prod.unit)}, Requested: ${formatQty(reqMilli, prod.unit)}.`,
+            );
+          }
+        }
+      }
+
+      const supplyType =
+        input.supplyType ?? determineSupplyType(settings.stateCode, customer.stateCode);
+
+      const lineInputs = input.items.map((line) => {
+        const product = productMap.get(line.productId);
+        if (!product) {
+          throw new AppServiceError('NOT_FOUND', `Product ID ${line.productId} not found`);
+        }
+        return {
+          line,
+          product,
+          calcInput: {
+            qtyMilli: line.qtyMilli,
+            unitPricePaise: line.unitPricePaise,
+            discountBps: line.discountBps,
+            discountPaise: line.discountPaise,
+            gstBps: line.gstBps,
+            supplyType,
+          },
+        };
+      });
+
+      const calcs = calculateLinesWithExtraDiscount(
+        lineInputs.map((x) => x.calcInput),
+        input.extraDiscountPaise,
+      );
+      const lineCalculations = lineInputs.map((x, idx) => ({
+        line: x.line,
+        product: x.product,
+        calc: calcs[idx],
+      }));
+
+      const totals = calculateDocumentTotals(calcs, settings.enableRoundOff);
+
+      let invoiceNumber: string;
+      if (input.finalize) {
+        const seq = settings.nextInvoiceNumber;
+        invoiceNumber = formatDocumentNumber(
+          settings.invoicePrefix,
+          seq,
+          invoiceDate,
+          settings.financialYearStartMonth,
+        );
+        await tx.businessSettings.update({
+          where: { id: 1 },
+          data: { nextInvoiceNumber: seq + 1 },
+        });
+      } else {
+        invoiceNumber = input.id
+          ? (await tx.salesInvoice.findUniqueOrThrow({ where: { id: input.id } })).invoiceNumber
+          : `DRAFT-INV-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      }
+
+      const initPayAmount = input.finalize ? (input.initialPayment?.amountPaise ?? 0) : 0;
+      if (initPayAmount > totals.grandTotalPaise) {
+        throw new AppServiceError(
+          'INVALID_PAYMENT',
+          'Payment received cannot exceed the invoice grand total.',
+        );
+      }
+
+      const balancePaise = totals.grandTotalPaise - initPayAmount;
+      const paymentStatus =
+        initPayAmount <= 0
+          ? 'UNPAID'
+          : balancePaise === 0
+            ? 'PAID'
+            : 'PARTIAL';
+
+      const invoiceData = {
+        invoiceNumber,
+        invoiceDate,
+        dueDate,
+        status: input.finalize ? 'FINALIZED' : 'DRAFT',
+        paymentStatus,
+        supplyType,
+        customerId: customer.id,
+        customerName: customer.name,
+        customerPhone: customer.phone,
+        customerGstin: customer.gstin,
+        customerAddress: [customer.address, customer.city, customer.pincode]
+          .filter(Boolean)
+          .join(', '),
+        customerStateName: customer.stateName,
+        customerStateCode: customer.stateCode,
+        businessNameSnapshot: settings.businessName,
+        businessGstinSnapshot: settings.gstin,
+        businessAddressSnapshot: [settings.address, settings.city, settings.pincode]
+          .filter(Boolean)
+          .join(', '),
+        businessStateCodeSnapshot: settings.stateCode,
+        subtotalPaise: BigInt(totals.subtotalPaise),
+        discountPaise: BigInt(totals.discountPaise),
+        taxablePaise: BigInt(totals.taxablePaise),
+        cgstPaise: BigInt(totals.cgstPaise),
+        sgstPaise: BigInt(totals.sgstPaise),
+        igstPaise: BigInt(totals.igstPaise),
+        totalTaxPaise: BigInt(totals.totalTaxPaise),
+        roundOffPaise: BigInt(totals.roundOffPaise),
+        grandTotalPaise: BigInt(totals.grandTotalPaise),
+        paidPaise: BigInt(initPayAmount),
+        balancePaise: BigInt(balancePaise),
+        notes: input.notes,
+        terms: input.terms || settings.defaultTerms,
+      };
+
+      const itemRows = lineCalculations.map(({ line, product, calc }) => ({
+        productId: product.id,
+        productName: product.name,
+        sku: product.sku,
+        hsnCode: product.hsnCode,
+        unit: product.unit,
+        qtyMilli: line.qtyMilli,
+        unitPricePaise: BigInt(line.unitPricePaise),
+        discountBps: calc.discountBps,
+        discountPaise: BigInt(calc.discountPaise),
+        taxablePaise: BigInt(calc.taxablePaise),
+        gstBps: calc.gstBps,
+        cgstPaise: BigInt(calc.cgstPaise),
+        sgstPaise: BigInt(calc.sgstPaise),
+        igstPaise: BigInt(calc.igstPaise),
+        totalTaxPaise: BigInt(calc.totalTaxPaise),
+        lineTotalPaise: BigInt(calc.lineTotalPaise),
+        costPricePaiseSnapshot: product.purchasePricePaise,
+      }));
+
+      let invoiceRecord: InvoiceWithItems;
+      if (input.id) {
+        await tx.salesInvoiceItem.deleteMany({ where: { invoiceId: input.id } });
+        invoiceRecord = await tx.salesInvoice.update({
+          where: { id: input.id },
+          data: {
+            ...invoiceData,
+            items: { create: itemRows },
+          },
+          include: { items: true },
+        });
+      } else {
+        invoiceRecord = await tx.salesInvoice.create({
+          data: {
+            ...invoiceData,
+            items: { create: itemRows },
+          },
+          include: { items: true },
+        });
+      }
+
+      if (input.finalize) {
+        for (const { line, product } of lineCalculations) {
+          const freshProd = await tx.product.findUniqueOrThrow({ where: { id: product.id } });
+          const afterMilli = freshProd.stockMilli - line.qtyMilli;
+          if (afterMilli < 0) {
+            throw new AppServiceError(
+              'INSUFFICIENT_STOCK',
+              `Stock changed concurrently for "${freshProd.name}".`,
+            );
+          }
+          await tx.product.update({
+            where: { id: product.id },
+            data: { stockMilli: afterMilli },
+          });
+          await tx.stockMovement.create({
+            data: {
+              productId: product.id,
+              movementType: 'SALE_OUT',
+              qtyChangeMilli: -line.qtyMilli,
+              beforeMilli: freshProd.stockMilli,
+              afterMilli,
+              unitCostPaise: freshProd.purchasePricePaise,
+              referenceType: 'INVOICE',
+              referenceId: invoiceRecord.id,
+              referenceNumber: invoiceRecord.invoiceNumber,
+              reason: `Sold to ${customer.name}`,
+            },
+          });
+        }
+
+        if (initPayAmount > 0 && input.initialPayment) {
+          const freshSettings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+          const paySeq = freshSettings.nextPaymentNumber;
+          const receiptNumber = formatDocumentNumber(
+            freshSettings.paymentPrefix,
+            paySeq,
+            invoiceDate,
+            freshSettings.financialYearStartMonth,
+          );
+          await tx.businessSettings.update({
+            where: { id: 1 },
+            data: { nextPaymentNumber: paySeq + 1 },
+          });
+
+          await tx.payment.create({
+            data: {
+              receiptNumber,
+              partyType: 'CUSTOMER',
+              direction: 'RECEIVED',
+              customerId: customer.id,
+              paymentDate: invoiceDate,
+              amountPaise: BigInt(initPayAmount),
+              paymentMode: input.initialPayment.paymentMode,
+              referenceNo: input.initialPayment.referenceNo,
+              notes:
+                input.initialPayment.notes ||
+                `Received against ${invoiceRecord.invoiceNumber}`,
+              allocations: {
+                create: {
+                  invoiceId: invoiceRecord.id,
+                  allocatedPaise: BigInt(initPayAmount),
+                },
+              },
+            },
+          });
+        }
+      }
+
+      return invoiceRecord;
+    });
+
+    return mapInvoice(saved);
+  },
+
+  async cancel(input: { id: number; reason: string }): Promise<SalesInvoiceDTO> {
+    const db = getDb();
+    const updated = await db.$transaction(async (tx) => {
+      const invoice = await tx.salesInvoice.findUnique({
+        where: { id: input.id },
+        include: { items: true },
+      });
+      if (!invoice) {
+        throw new AppServiceError('NOT_FOUND', 'Sales invoice not found');
+      }
+      if (invoice.status !== 'FINALIZED') {
+        throw new AppServiceError('INVALID_STATE', 'Only finalized invoices can be cancelled.');
+      }
+      if (toPaiseNumber(invoice.paidPaise) > 0) {
+        throw new AppServiceError(
+          'PAYMENTS_EXIST',
+          'Void linked customer payment receipt(s) first before cancelling this invoice.',
+        );
+      }
+
+      for (const item of invoice.items) {
+        const prod = await tx.product.findUniqueOrThrow({ where: { id: item.productId } });
+        const afterMilli = prod.stockMilli + item.qtyMilli;
+        await tx.product.update({
+          where: { id: prod.id },
+          data: { stockMilli: afterMilli },
+        });
+        await tx.stockMovement.create({
+          data: {
+            productId: prod.id,
+            movementType: 'SALE_CANCEL_IN',
+            qtyChangeMilli: item.qtyMilli,
+            beforeMilli: prod.stockMilli,
+            afterMilli,
+            unitCostPaise: item.costPricePaiseSnapshot,
+            referenceType: 'INVOICE',
+            referenceId: invoice.id,
+            referenceNumber: invoice.invoiceNumber,
+            reason: `Invoice cancelled: ${input.reason}`,
+          },
+        });
+      }
+
+      return tx.salesInvoice.update({
+        where: { id: invoice.id },
+        data: {
+          status: 'CANCELLED',
+          cancellationReason: input.reason,
+          cancelledAt: new Date(),
+        },
+        include: { items: true },
+      });
+    });
+
+    return mapInvoice(updated);
+  },
+
+  async deleteDraft(id: number): Promise<{ deleted: boolean }> {
+    const db = getDb();
+    const invoice = await db.salesInvoice.findUnique({ where: { id } });
+    if (!invoice) {
+      throw new AppServiceError('NOT_FOUND', 'Invoice not found');
+    }
+    if (invoice.status !== 'DRAFT') {
+      throw new AppServiceError(
+        'IMMUTABLE_RECORD',
+        'Only draft invoices can be deleted. Use Cancel for finalized invoices.',
+      );
+    }
+    await db.salesInvoice.delete({ where: { id } });
+    return { deleted: true };
+  },
+};
