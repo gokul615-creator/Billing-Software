@@ -10,18 +10,59 @@
     overflow: hidden;
     background-color: #F8F9F4;
     color: #283226;
+    font-family: 'Manrope', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
   }
 
-  /* Tabular numerals for crisp financial alignment */
+  /* Equal-width digits for amounts and quantities */
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  /* Clean desktop numeric inputs without intrusive browser spin arrows */
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type='number'] {
+    -moz-appearance: textfield;
+  }
+
+  /* Calm, visible keyboard focus ring across interactive controls */
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #556B2F;
+    outline-offset: 2px;
+  }
 }
 
-/* Custom sleek scrollbars for desktop UI */
+@layer components {
+  .ui-table {
+    @apply w-full border-collapse text-left text-[14px];
+  }
+
+  .ui-table thead th {
+    @apply sticky top-0 z-10 border-b border-olive-border bg-olive-pale px-4 py-3 text-[12px] font-semibold uppercase tracking-wide text-olive-muted;
+  }
+
+  .ui-table tbody tr {
+    @apply h-[44px] border-b border-olive-border/80 transition-colors hover:bg-olive-pale/60 last:border-b-0;
+  }
+
+  .ui-table tbody td {
+    @apply px-4 py-2 text-olive-ink align-middle;
+  }
+}
+
+/* Custom subtle scrollbars for desktop UI */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {

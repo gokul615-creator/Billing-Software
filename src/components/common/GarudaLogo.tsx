@@ -5,6 +5,7 @@ interface GarudaLogoProps {
   size?: 'sm' | 'md' | 'lg';
   showText?: boolean;
   subtitle?: string;
+  theme?: 'light' | 'dark';
 }
 
 export const GarudaLogo: React.FC<GarudaLogoProps> = ({
@@ -12,20 +13,28 @@ export const GarudaLogo: React.FC<GarudaLogoProps> = ({
   size = 'md',
   showText = true,
   subtitle = 'Packaging & Supplies',
+  theme = 'light',
 }) => {
-  const boxSize = size === 'sm' ? 'h-8 w-8' : size === 'lg' ? 'h-12 w-12' : 'h-9 w-9';
+  const boxSize = size === 'sm' ? 'h-8 w-8' : size === 'lg' ? 'h-12 w-12' : 'h-10 w-10';
+  const isDark = theme === 'dark';
 
   return (
-    <div className="flex items-center gap-2.5 min-w-0">
+    <div className="flex min-w-0 items-center gap-3">
       {logoDataUrl ? (
         <img
           src={logoDataUrl}
           alt="GARUDA PACKS"
-          className={`${boxSize} shrink-0 rounded-[10px] border border-olive-border bg-white object-contain p-0.5`}
+          className={`${boxSize} shrink-0 rounded-[8px] border bg-white object-contain p-0.5 ${
+            isDark ? 'border-white/20' : 'border-olive-border'
+          }`}
         />
       ) : (
         <div
-          className={`${boxSize} shrink-0 flex items-center justify-center rounded-[10px] bg-olive-primary text-white shadow-sm`}
+          className={`${boxSize} flex shrink-0 items-center justify-center rounded-[8px] ${
+            isDark
+              ? 'border border-white/15 bg-olive-primary text-white'
+              : 'bg-olive-primary text-white'
+          }`}
           aria-hidden="true"
         >
           <svg
@@ -53,8 +62,22 @@ export const GarudaLogo: React.FC<GarudaLogoProps> = ({
       )}
       {showText && (
         <div className="min-w-0">
-          <p className="truncate text-sm font-bold tracking-wide text-olive-dark">GARUDA PACKS</p>
-          {subtitle && <p className="truncate text-[11px] text-olive-muted">{subtitle}</p>}
+          <p
+            className={`truncate text-[14px] font-bold tracking-wide ${
+              isDark ? 'text-white' : 'text-olive-ink'
+            }`}
+          >
+            GARUDA PACKS
+          </p>
+          {subtitle && (
+            <p
+              className={`truncate text-[12px] ${
+                isDark ? 'text-olive-light/80' : 'text-olive-muted'
+              }`}
+            >
+              {subtitle}
+            </p>
+          )}
         </div>
       )}
     </div>

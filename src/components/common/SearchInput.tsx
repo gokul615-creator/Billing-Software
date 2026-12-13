@@ -6,6 +6,9 @@ interface SearchInputProps {
   onChange: (value: string) => void;
   placeholder?: string;
   className?: string;
+  onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
+  inputRef?: React.Ref<HTMLInputElement>;
+  ariaLabel?: string;
 }
 
 export const SearchInput: React.FC<SearchInputProps> = ({
@@ -13,24 +16,33 @@ export const SearchInput: React.FC<SearchInputProps> = ({
   onChange,
   placeholder = 'Search...',
   className = '',
+  onKeyDown,
+  inputRef,
+  ariaLabel,
 }) => (
   <div className={`relative ${className}`}>
-    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-olive-muted" />
+    <Search
+      strokeWidth={1.75}
+      className="pointer-events-none absolute left-3 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-olive-muted"
+    />
     <input
+      ref={inputRef}
       type="text"
+      aria-label={ariaLabel || placeholder}
       value={value}
       onChange={(e) => onChange(e.target.value)}
+      onKeyDown={onKeyDown}
       placeholder={placeholder}
-      className="h-9 w-full rounded-[8px] border border-olive-border bg-white pl-9 pr-8 text-sm text-olive-ink placeholder:text-olive-muted/70 focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+      className="h-10 w-full rounded-[8px] border border-olive-border bg-white pl-10 pr-9 text-[14px] text-olive-ink placeholder:text-olive-muted/70 transition-colors focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
     />
     {value && (
       <button
         type="button"
         onClick={() => onChange('')}
-        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-olive-muted hover:bg-olive-pale hover:text-olive-dark"
+        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-[8px] p-1 text-olive-muted hover:bg-olive-pale hover:text-olive-ink"
         aria-label="Clear search"
       >
-        <X className="h-3.5 w-3.5" />
+        <X strokeWidth={1.75} className="h-4 w-4" />
       </button>
     )}
   </div>

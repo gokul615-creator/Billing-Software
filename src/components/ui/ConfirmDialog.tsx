@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import { Modal } from './Modal';
 import { Button } from './Button';
 import { Input } from './Input';
+import { Modal } from './Modal';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -65,7 +65,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       maxWidthClass="max-w-md"
       footer={
         <>
-          <Button variant="outline" onClick={onClose} disabled={loading}>
+          <Button variant="secondary" onClick={onClose} disabled={loading}>
             Cancel
           </Button>
           <Button variant={variant} onClick={handleConfirm} loading={loading}>
@@ -77,15 +77,15 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       <div className="space-y-4">
         <div className="flex items-start gap-3">
           <div
-            className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+            className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
               variant === 'danger'
-                ? 'bg-[#FBEEEC] text-olive-error'
+                ? 'bg-[#FBEEEC] text-olive-danger'
                 : 'bg-olive-light text-olive-primary'
             }`}
           >
-            <AlertTriangle className="h-5 w-5" />
+            <AlertTriangle strokeWidth={1.75} className="h-[18px] w-[18px]" />
           </div>
-          <p className="text-sm leading-relaxed text-olive-ink">{message}</p>
+          <p className="text-[14px] leading-relaxed text-olive-ink">{message}</p>
         </div>
         {requireReason && (
           <Input
@@ -95,9 +95,12 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             onChange={(e) => setReason(e.target.value)}
             placeholder={reasonPlaceholder}
             error={err}
+            autoFocus
           />
         )}
-        {!requireReason && err && <p className="text-xs text-olive-error">{err}</p>}
+        {!requireReason && err && (
+          <p className="text-[12px] font-medium text-olive-danger">{err}</p>
+        )}
       </div>
     </Modal>
   );

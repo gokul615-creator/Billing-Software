@@ -10,7 +10,6 @@ import {
   Package,
   Receipt,
   Settings,
-  ShieldCheck,
   ShoppingBag,
   UserCog,
   Users,
@@ -31,22 +30,92 @@ export type NavKey =
   | 'employees'
   | 'settings';
 
+export type NavGroup = 'Operations' | 'Catalogue & Parties' | 'Accounts' | 'Administration';
+
 export const NAV_ITEMS: Array<{
   key: NavKey;
   label: string;
+  group: NavGroup;
   permission: Permission;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }> = [
-  { key: 'dashboard', label: 'Dashboard', permission: 'dashboard.view', icon: LayoutDashboard },
-  { key: 'products', label: 'Products', permission: 'products.view', icon: Package },
-  { key: 'customers', label: 'Customers', permission: 'customers.view', icon: Users },
-  { key: 'billing', label: 'Sales & Billing', permission: 'billing.view', icon: Receipt },
-  { key: 'purchases', label: 'Purchases', permission: 'purchases.view', icon: ShoppingBag },
-  { key: 'stock', label: 'Stock', permission: 'stock.view', icon: Boxes },
-  { key: 'payments', label: 'Payments', permission: 'payments.view', icon: CreditCard },
-  { key: 'reports', label: 'Reports', permission: 'reports.view', icon: BarChart3 },
-  { key: 'employees', label: 'Employees', permission: 'employees.manage', icon: UserCog },
-  { key: 'settings', label: 'Settings', permission: 'settings.manage', icon: Settings },
+  {
+    key: 'dashboard',
+    label: 'Dashboard',
+    group: 'Operations',
+    permission: 'dashboard.view',
+    icon: LayoutDashboard,
+  },
+  {
+    key: 'billing',
+    label: 'Sales & Billing',
+    group: 'Operations',
+    permission: 'billing.view',
+    icon: Receipt,
+  },
+  {
+    key: 'purchases',
+    label: 'Purchases',
+    group: 'Operations',
+    permission: 'purchases.view',
+    icon: ShoppingBag,
+  },
+  {
+    key: 'products',
+    label: 'Products',
+    group: 'Catalogue & Parties',
+    permission: 'products.view',
+    icon: Package,
+  },
+  {
+    key: 'customers',
+    label: 'Customers',
+    group: 'Catalogue & Parties',
+    permission: 'customers.view',
+    icon: Users,
+  },
+  {
+    key: 'stock',
+    label: 'Stock',
+    group: 'Catalogue & Parties',
+    permission: 'stock.view',
+    icon: Boxes,
+  },
+  {
+    key: 'payments',
+    label: 'Payments',
+    group: 'Accounts',
+    permission: 'payments.view',
+    icon: CreditCard,
+  },
+  {
+    key: 'reports',
+    label: 'Reports',
+    group: 'Accounts',
+    permission: 'reports.view',
+    icon: BarChart3,
+  },
+  {
+    key: 'employees',
+    label: 'Employees',
+    group: 'Administration',
+    permission: 'employees.manage',
+    icon: UserCog,
+  },
+  {
+    key: 'settings',
+    label: 'Settings',
+    group: 'Administration',
+    permission: 'settings.manage',
+    icon: Settings,
+  },
+];
+
+const GROUP_ORDER: NavGroup[] = [
+  'Operations',
+  'Catalogue & Parties',
+  'Accounts',
+  'Administration',
 ];
 
 interface AppShellProps {
@@ -73,107 +142,122 @@ export const AppShell: React.FC<AppShellProps> = ({
   children,
 }) => {
   const visibleItems = NAV_ITEMS.filter((item) => hasPermission(currentUser.role, item.permission));
-  const activeItem = visibleItems.find((i) => i.key === activeNav);
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-olive-bg text-olive-ink">
-      {/* Compact Olive Sidebar */}
-      <aside className="flex w-56 shrink-0 flex-col border-r border-olive-border bg-white">
-        <div className="border-b border-olive-border px-4 py-3.5">
-          <GarudaLogo logoDataUrl={logoDataUrl} subtitle="Wholesale Billing" />
+      {/* 240px Dark Olive Sidebar */}
+      <aside className="flex w-[240px] shrink-0 flex-col bg-olive-sidebar text-white">
+        <div className="border-b border-white/10 px-4 py-4">
+          <GarudaLogo logoDataUrl={logoDataUrl} subtitle="Wholesale Billing" theme="dark" />
         </div>
 
-        <div className="px-3 pt-3 pb-1">
+        <div className="px-4 pt-4 pb-2">
           <button
             type="button"
             onClick={onQuickNewInvoice}
-            className="flex w-full items-center justify-center gap-2 rounded-[10px] bg-olive-primary px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-olive-deep"
+            className="flex h-10 w-full items-center justify-center gap-2 rounded-[8px] bg-olive-primary px-4 text-[14px] font-semibold text-white transition-colors hover:bg-olive-sidebarHover focus:outline-none focus-visible:ring-2 focus-visible:ring-olive-light focus-visible:ring-offset-2 focus-visible:ring-offset-olive-sidebar"
           >
-            <FilePlus2 className="h-4 w-4" />
-            New Bill
+            <FilePlus2 strokeWidth={1.75} className="h-[18px] w-[18px]" />
+            <span>New Bill</span>
           </button>
         </div>
 
-        <nav className="flex-1 space-y-0.5 overflow-y-auto px-2.5 py-2.5">
-          {visibleItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeNav === item.key;
+        <nav aria-label="Primary Navigation" className="flex-1 space-y-4 overflow-y-auto px-3 py-3">
+          {GROUP_ORDER.map((group) => {
+            const items = visibleItems.filter((item) => item.group === group);
+            if (items.length === 0) return null;
+
             return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => onNavigate(item.key)}
-                className={`flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-[13px] font-medium transition ${
-                  active
-                    ? 'bg-olive-light font-semibold text-olive-dark'
-                    : 'text-olive-ink/80 hover:bg-olive-pale hover:text-olive-dark'
-                }`}
-              >
-                <Icon
-                  className={`h-4 w-4 shrink-0 ${
-                    active ? 'text-olive-primary' : 'text-olive-muted'
-                  }`}
-                />
-                <span className="truncate">{item.label}</span>
-              </button>
+              <div key={group} className="space-y-1">
+                <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-olive-light/55">
+                  {group}
+                </p>
+                {items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeNav === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => onNavigate(item.key)}
+                      className={`relative flex h-10 w-full items-center gap-3 rounded-[8px] px-3 text-[14px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-olive-light ${
+                        active
+                          ? 'bg-olive-light font-semibold text-olive-ink'
+                          : 'font-medium text-olive-light/90 hover:bg-olive-sidebarHover hover:text-white'
+                      }`}
+                    >
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-olive-brass"
+                        />
+                      )}
+                      <Icon
+                        strokeWidth={1.75}
+                        className={`h-[18px] w-[18px] shrink-0 ${
+                          active ? 'text-olive-primary' : 'text-olive-light/80'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>
 
-        <div className="border-t border-olive-border bg-olive-pale/50 px-4 py-3 text-[11px] text-olive-muted">
-          <div className="flex items-center gap-1.5 font-medium text-olive-success">
-            <HardDrive className="h-3.5 w-3.5 shrink-0" />
-            <span>Offline Local Storage</span>
-          </div>
-          <p className="mt-1 truncate font-medium text-olive-dark" title={businessName}>
-            {businessName || 'GARUDA PACKS'}
-          </p>
-          {businessGstin && (
-            <p className="truncate font-mono text-[10px] text-olive-muted">
-              GSTIN: {businessGstin}
-            </p>
-          )}
-        </div>
-      </aside>
-
-      {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-olive-border bg-white px-6">
-          <div className="flex items-center gap-2.5">
-            {activeItem && <activeItem.icon className="h-4 w-4 text-olive-primary" />}
-            <h1 className="text-base font-semibold text-olive-dark">
-              {activeItem?.label ?? 'GARUDA PACKS'}
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-2.5 text-xs">
-            <div className="flex items-center gap-2 rounded-full border border-olive-border bg-olive-pale px-3 py-1">
-              <ShieldCheck className="h-3.5 w-3.5 text-olive-primary" />
-              <span className="font-semibold text-olive-dark">{currentUser.displayName}</span>
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                  currentUser.role === 'ADMIN'
-                    ? 'bg-olive-primary text-white'
-                    : 'bg-white text-olive-deep border border-olive-border'
-                }`}
-              >
-                {currentUser.role}
-              </span>
+        {/* Bottom User Profile, Offline Storage & Logout */}
+        <div className="border-t border-white/10 bg-[#2C3B23] p-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="truncate text-[14px] font-semibold text-white" title={currentUser.displayName}>
+                {currentUser.displayName}
+              </p>
+              <div className="mt-1 flex items-center gap-2">
+                <span
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
+                    currentUser.role === 'ADMIN'
+                      ? 'bg-olive-brass text-white'
+                      : 'bg-white/15 text-olive-light'
+                  }`}
+                >
+                  {currentUser.role}
+                </span>
+              </div>
             </div>
             <button
               type="button"
               onClick={onLogout}
               title="Sign Out"
-              className="inline-flex items-center gap-1.5 rounded-[8px] border border-olive-border bg-white px-2.5 py-1.5 text-xs font-medium text-olive-dark transition hover:bg-olive-pale"
+              aria-label="Logout"
+              className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-white/15 bg-white/10 px-3 text-[12px] font-semibold text-white transition-colors hover:bg-olive-sidebarHover focus:outline-none focus-visible:ring-2 focus-visible:ring-olive-light"
             >
-              <LogOut className="h-3.5 w-3.5 text-olive-muted" />
+              <LogOut strokeWidth={1.75} className="h-[18px] w-[18px]" />
               <span>Logout</span>
             </button>
           </div>
-        </header>
 
-        <main className="flex-1 overflow-y-auto p-6">{children}</main>
-      </div>
+          <div className="space-y-1 border-t border-white/10 pt-2 text-[12px] text-olive-light/70">
+            <div className="flex items-center gap-1.5 text-olive-light">
+              <HardDrive strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-olive-light" />
+              <span className="truncate font-medium">Offline Local Storage</span>
+            </div>
+            <p className="truncate text-[12px] font-medium text-white/90" title={businessName}>
+              {businessName || 'GARUDA PACKS'}
+            </p>
+            {businessGstin && (
+              <p className="truncate font-mono text-[11px] text-olive-light/65">
+                GSTIN: {businessGstin}
+              </p>
+            )}
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="min-w-0 flex-1 overflow-y-auto px-6 py-6">{children}</main>
     </div>
   );
 };

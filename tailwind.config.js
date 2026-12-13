@@ -4,7 +4,7 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Segoe UI"', 'Inter', 'system-ui', '-apple-system', 'sans-serif'],
+        sans: ['"Manrope"', '"Segoe UI"', 'system-ui', '-apple-system', 'sans-serif'],
         mono: ['"Cascadia Code"', 'Consolas', 'ui-monospace', 'monospace'],
       },
       colors: {
@@ -21,6 +21,8 @@ module.exports = {
           900: '#283226',
         },
         olive: {
+          sidebar: '#34452A',
+          sidebarHover: '#3F5125',
           primary: '#556B2F',
           deep: '#3F5125',
           dark: '#34452A',
@@ -30,11 +32,14 @@ module.exports = {
           bg: '#F8F9F4',
           card: '#FFFFFF',
           ink: '#283226',
-          muted: '#73796D',
+          muted: '#5F665A',
           border: '#E4E8DC',
-          success: '#4F7942',
-          warning: '#D49A36',
-          error: '#C65B50',
+          brass: '#A98B4F',
+          success: '#3D6B2F',
+          warning: '#8A5A00',
+          warningBg: '#FFF4D6',
+          danger: '#A63D32',
+          error: '#A63D32',
         },
       },
     },

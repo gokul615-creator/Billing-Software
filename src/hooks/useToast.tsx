@@ -50,31 +50,51 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="pointer-events-none fixed right-4 top-4 z-[100] flex w-88 max-w-[calc(100vw-2rem)] flex-col gap-2">
+      <div
+        aria-live="polite"
+        className="pointer-events-none fixed right-6 top-6 z-[100] flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-2"
+      >
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`pointer-events-auto flex items-start gap-3 rounded-[10px] border bg-white p-3.5 shadow-lg transition-all ${
+            role={t.type === 'error' ? 'alert' : 'status'}
+            className={`pointer-events-auto flex items-start gap-3 rounded-[12px] border bg-white p-4 shadow-lg transition-all ${
               t.type === 'error'
                 ? 'border-[#EFC6C2]'
                 : t.type === 'success'
-                  ? 'border-[#C6DEC0]'
+                  ? 'border-[#C8DEC1]'
                   : 'border-olive-border'
             }`}
           >
-            {t.type === 'success' && <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-olive-success" />}
-            {t.type === 'error' && <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-olive-error" />}
-            {t.type === 'info' && <Info className="mt-0.5 h-4 w-4 shrink-0 text-olive-primary" />}
+            {t.type === 'success' && (
+              <CheckCircle2
+                strokeWidth={1.75}
+                className="mt-0.5 h-[18px] w-[18px] shrink-0 text-olive-success"
+              />
+            )}
+            {t.type === 'error' && (
+              <AlertCircle
+                strokeWidth={1.75}
+                className="mt-0.5 h-[18px] w-[18px] shrink-0 text-olive-danger"
+              />
+            )}
+            {t.type === 'info' && (
+              <Info
+                strokeWidth={1.75}
+                className="mt-0.5 h-[18px] w-[18px] shrink-0 text-olive-primary"
+              />
+            )}
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-olive-ink">{t.title}</p>
-              {t.message && <p className="mt-0.5 text-xs text-olive-muted">{t.message}</p>}
+              <p className="text-[14px] font-semibold text-olive-ink">{t.title}</p>
+              {t.message && <p className="mt-0.5 text-[12px] text-olive-muted">{t.message}</p>}
             </div>
             <button
               type="button"
               onClick={() => dismiss(t.id)}
-              className="rounded p-0.5 text-olive-muted hover:bg-olive-pale hover:text-olive-dark"
+              aria-label="Dismiss notification"
+              className="rounded-[8px] p-1 text-olive-muted hover:bg-olive-pale hover:text-olive-ink"
             >
-              <X className="h-3.5 w-3.5" />
+              <X strokeWidth={1.75} className="h-[18px] w-[18px]" />
             </button>
           </div>
         ))}

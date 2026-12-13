@@ -20,6 +20,7 @@
     "dist:win": "npm run build && electron-builder --win nsis"
   },
   "dependencies": {
+    "@fontsource/manrope": "^5.3.2",
     "@prisma/client": "^6.16.0",
     "lucide-react": "^0.544.0",
     "react": "^19.1.1",

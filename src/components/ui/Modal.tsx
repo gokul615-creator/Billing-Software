@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 
 interface ModalProps {
@@ -11,6 +11,9 @@ interface ModalProps {
   footer?: React.ReactNode;
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export const Modal: React.FC<ModalProps> = ({
   open,
   onClose,
@@ -20,41 +23,105 @@ export const Modal: React.FC<ModalProps> = ({
   children,
   footer,
 }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = React.useId();
+
   useEffect(() => {
     if (!open) return;
+
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+
+    // Focus first interactive element inside dialog if none focused yet
+    const focusTimer = window.setTimeout(() => {
+      const root = dialogRef.current;
+      if (!root) return;
+      if (!root.contains(document.activeElement)) {
+        const autofocusTarget = root.querySelector<HTMLElement>('[autofocus]');
+        const firstFocusable =
+          autofocusTarget || root.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+        firstFocusable?.focus();
+      }
+    }, 10);
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        ).filter((el) => el.offsetParent !== null);
+
+        if (focusables.length === 0) {
+          e.preventDefault();
+          return;
+        }
+
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+
+        if (e.shiftKey) {
+          if (document.activeElement === first || !dialogRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (
+          document.activeElement === last ||
+          !dialogRef.current.contains(document.activeElement)
+        ) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+        previouslyFocused.focus();
+      }
+    };
   }, [open, onClose]);
 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#283226]/45 p-4 backdrop-blur-[1px]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#283226]/45 p-4 backdrop-blur-[1px]"
+    >
       <div
-        className={`flex max-h-[92vh] w-full flex-col overflow-hidden rounded-[12px] border border-olive-border bg-white shadow-2xl ${maxWidthClass}`}
+        ref={dialogRef}
+        className={`flex max-h-[92vh] w-full flex-col overflow-hidden rounded-[12px] border border-olive-border bg-white shadow-xl ${maxWidthClass}`}
       >
-        <div className="flex items-start justify-between border-b border-olive-border bg-olive-pale/60 px-6 py-4">
-          <div>
-            <h2 className="text-base font-semibold text-olive-dark">{title}</h2>
-            {subtitle && <p className="mt-0.5 text-xs text-olive-muted">{subtitle}</p>}
+        <div className="flex items-start justify-between gap-4 border-b border-olive-border bg-olive-pale px-6 py-4">
+          <div className="min-w-0">
+            <h2 id={titleId} className="text-[16px] font-semibold text-olive-ink">
+              {title}
+            </h2>
+            {subtitle && <p className="mt-1 text-[12px] text-olive-muted">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-[8px] p-1.5 text-olive-muted hover:bg-olive-light hover:text-olive-dark"
-            aria-label="Close modal"
+            className="rounded-[8px] p-1.5 text-olive-muted transition-colors hover:bg-olive-light hover:text-olive-ink"
+            aria-label="Close dialog"
           >
-            <X className="h-4 w-4" />
+            <X strokeWidth={1.75} className="h-[18px] w-[18px]" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
+        <div className="flex-1 overflow-y-auto px-6 py-6">{children}</div>
 
         {footer && (
-          <div className="flex items-center justify-end gap-2.5 border-t border-olive-border bg-olive-bg px-6 py-3.5">
+          <div className="flex items-center justify-end gap-3 border-t border-olive-border bg-olive-bg px-6 py-4">
             {footer}
           </div>
         )}
