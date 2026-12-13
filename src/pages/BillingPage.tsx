@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Ban,
+  Edit2,
   Eye,
   FileDown,
-  FilePlus2,
   Plus,
   Printer,
   Receipt,
@@ -45,6 +45,7 @@ import { Badge, StatusBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { DateInput } from '../components/ui/DateInput';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState } from '../components/ui/ErrorState';
 import { Input } from '../components/ui/Input';
@@ -54,7 +55,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Select } from '../components/ui/Select';
 import { useToast } from '../hooks/useToast';
-import { formatLocalDateInput, unwrapApi } from '../lib/api';
+import { formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
 
 interface InvoiceLineDraft {
   productId: number;
@@ -78,12 +79,14 @@ const COMPACT_PAYMENT_MODES: Array<{ value: PaymentMode; label: string }> = [
 
 interface BillingPageProps {
   currentUser: AuthUserDTO;
+  isVisible?: boolean;
   openNewOnMount?: boolean;
   onConsumedOpenNew?: () => void;
 }
 
 export const BillingPage: React.FC<BillingPageProps> = ({
   currentUser,
+  isVisible = true,
   openNewOnMount,
   onConsumedOpenNew,
 }) => {
@@ -97,10 +100,10 @@ export const BillingPage: React.FC<BillingPageProps> = ({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Switch seamlessly between Invoice History & Bill Workbench without dropping unfinished bill state
+  // Switch seamlessly between Invoice History & Bill Workbench without losing unfinished bill state
   const [activeView, setActiveView] = useState<BillingView>('workbench');
 
-  // History filters
+  // History filters (stored as YYYY-MM-DD, displayed as DD/MM/YYYY)
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('');
@@ -109,10 +112,13 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
   // Workbench / Bill Creator persistent state
   const [editingDraftId, setEditingDraftId] = useState<number | undefined>(undefined);
+  const [isDirtyBill, setIsDirtyBill] = useState(false);
   const [customerId, setCustomerId] = useState('');
   const [customerSearch, setCustomerSearch] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(() => formatLocalDateInput());
+  const [invoiceDateValid, setInvoiceDateValid] = useState(true);
   const [dueDate, setDueDate] = useState('');
+  const [dueDateValid, setDueDateValid] = useState(true);
   const [supplyTypeOverride, setSupplyTypeOverride] = useState<SupplyType>('INTRA_STATE');
   const [lines, setLines] = useState<InvoiceLineDraft[]>([]);
   const [productSearch, setProductSearch] = useState('');
@@ -126,7 +132,11 @@ export const BillingPage: React.FC<BillingPageProps> = ({
   const [saving, setSaving] = useState(false);
 
   const initializedBillRef = useRef(false);
+  const prevVisibleRef = useRef(isVisible);
   const productSearchInputRef = useRef<HTMLInputElement>(null);
+
+  // Confirmation before clearing unfinished bill when New Bill is clicked
+  const [confirmNewBillOpen, setConfirmNewBillOpen] = useState(false);
 
   // Quick Add Customer inside Billing
   const [quickCustOpen, setQuickCustOpen] = useState(false);
@@ -184,6 +194,14 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     return () => clearTimeout(t);
   }, [loadAll]);
 
+  // Refresh master lists quietly when returning to Billing without disturbing unfinished lines
+  useEffect(() => {
+    if (isVisible && !prevVisibleRef.current) {
+      void loadAll();
+    }
+    prevVisibleRef.current = isVisible;
+  }, [isVisible, loadAll]);
+
   const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
 
   const resetToFreshBill = useCallback(
@@ -191,10 +209,13 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       const firstCust = custList[0];
       const firstProd = prodList.find((p) => p.stockMilli > 0) ?? prodList[0];
       setEditingDraftId(undefined);
+      setIsDirtyBill(false);
       setCustomerId(firstCust ? String(firstCust.id) : '');
       setCustomerSearch('');
       setInvoiceDate(formatLocalDateInput());
+      setInvoiceDateValid(true);
       setDueDate('');
+      setDueDateValid(true);
       setSupplyTypeOverride(determineSupplyType(sett?.stateCode, firstCust?.stateCode));
       setLines(
         firstProd
@@ -221,7 +242,6 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     [customers, products, settings],
   );
 
-  // Initialize default blank bill once initial masters arrive (without wiping user edits later)
   useEffect(() => {
     if (!loading && settings && !initializedBillRef.current) {
       initializedBillRef.current = true;
@@ -229,7 +249,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     }
   }, [loading, settings, customers, products, resetToFreshBill]);
 
-  const openNewInvoice = useCallback(() => {
+  const startFreshBillAndFocus = useCallback(() => {
     if (products.length === 0) {
       toast.info('Add products first', 'Add at least one active product before creating a bill.');
       return;
@@ -240,20 +260,36 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     window.setTimeout(() => productSearchInputRef.current?.focus(), 60);
   }, [products, customers, settings, resetToFreshBill, toast]);
 
+  // Safe New Bill request (never silently discards an unfinished bill)
+  const requestNewBill = useCallback(() => {
+    if (products.length === 0) {
+      toast.info('Add products first', 'Add at least one active product before creating a bill.');
+      return;
+    }
+    if (isDirtyBill || editingDraftId !== undefined) {
+      setConfirmNewBillOpen(true);
+      return;
+    }
+    startFreshBillAndFocus();
+  }, [products.length, isDirtyBill, editingDraftId, startFreshBillAndFocus, toast]);
+
   useEffect(() => {
     if (openNewOnMount && !loading && settings) {
-      openNewInvoice();
+      requestNewBill();
       onConsumedOpenNew?.();
     }
-  }, [openNewOnMount, loading, settings, openNewInvoice, onConsumedOpenNew]);
+  }, [openNewOnMount, loading, settings, requestNewBill, onConsumedOpenNew]);
 
   const openDraftEditor = (inv: SalesInvoiceDTO) => {
     initializedBillRef.current = true;
     setEditingDraftId(inv.id);
+    setIsDirtyBill(true);
     setCustomerId(String(inv.customerId));
     setCustomerSearch('');
     setInvoiceDate(inv.invoiceDate.slice(0, 10));
+    setInvoiceDateValid(true);
     setDueDate(inv.dueDate ? inv.dueDate.slice(0, 10) : '');
+    setDueDateValid(true);
     setSupplyTypeOverride(inv.supplyType);
     setLines(
       inv.items.map((item) => ({
@@ -275,6 +311,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
   const handleCustomerChange = (newId: string) => {
     setCustomerId(newId);
+    setIsDirtyBill(true);
     const cust = customers.find((c) => c.id === Number(newId));
     if (cust) {
       setSupplyTypeOverride(determineSupplyType(settings?.stateCode, cust.stateCode));
@@ -326,6 +363,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         gstBps: prod.gstBps,
       },
     ]);
+    setIsDirtyBill(true);
     setProductSearch('');
     setHighlightedProductIdx(0);
   };
@@ -417,6 +455,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       setCustomers((prev) => [created, ...prev]);
       setCustomerId(String(created.id));
       setCustomerSearch('');
+      setIsDirtyBill(true);
       setSupplyTypeOverride(determineSupplyType(settings?.stateCode, created.stateCode));
       setQuickCustOpen(false);
       setQuickCustName('');
@@ -449,6 +488,10 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
   const handleSave = async (finalize: boolean, printAfterSave = false) => {
     if (saving) return;
+    if (!invoiceDateValid || !dueDateValid) {
+      toast.error('Invalid date', 'Fix the highlighted DD/MM/YYYY date field before saving.');
+      return;
+    }
     if (!customerId) {
       toast.error('Select a customer', 'Choose an existing customer or add a new one.');
       return;
@@ -512,6 +555,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         setPreviewInvoice(saved);
       } else {
         setEditingDraftId(saved.id);
+        setIsDirtyBill(false);
       }
     } catch (err) {
       toast.error('Invoice error', err instanceof Error ? err.message : undefined);
@@ -560,41 +604,32 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     }
   };
 
-  const hasUnfinishedDraft =
-    lines.length > 0 || Boolean(notes.trim()) || Boolean(editingDraftId);
-
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Sales & Billing"
         subtitle="Create GST bills quickly, save drafts, record partial or full payments, and print A4 invoices."
         actions={
-          <div className="flex flex-wrap items-center gap-3">
-            <SegmentedControl
-              ariaLabel="Billing view switcher"
-              value={activeView}
-              onChange={setActiveView}
-              options={[
-                {
-                  value: 'workbench',
-                  label: 'Create Bill',
-                  badge: activeView === 'history' && hasUnfinishedDraft ? 'Draft' : undefined,
-                },
-                {
-                  value: 'history',
-                  label: 'Invoice History',
-                  badge: invoices.length,
-                },
-              ]}
-            />
-            <Button
-              variant={activeView === 'history' ? 'primary' : 'secondary'}
-              icon={<FilePlus2 strokeWidth={1.75} className="h-[18px] w-[18px]" />}
-              onClick={openNewInvoice}
-            >
-              Create New Bill
-            </Button>
-          </div>
+          <SegmentedControl
+            ariaLabel="Billing view switcher"
+            value={activeView}
+            onChange={setActiveView}
+            options={[
+              {
+                value: 'workbench',
+                label: 'Create Bill',
+                badge:
+                  activeView === 'history' && (isDirtyBill || editingDraftId !== undefined)
+                    ? 'Draft'
+                    : undefined,
+              },
+              {
+                value: 'history',
+                label: 'Invoice History',
+                badge: invoices.length,
+              },
+            ]}
+          />
         }
       />
 
@@ -614,23 +649,24 @@ export const BillingPage: React.FC<BillingPageProps> = ({
             />
           </Card>
         ) : (
-          <div className="flex flex-col items-start gap-6 lg:flex-row">
+          <div className="flex flex-col items-start gap-4 lg:flex-row">
             {/* Left Column: Customer & Product Search, Bill Items, Notes */}
             <div className="w-full min-w-0 flex-1 space-y-4">
-              {/* Customer & Dates Card */}
+              {/* Customer, Dates & Product Search Card */}
               <Card className="p-4">
                 <div className="space-y-3">
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-                    <div className="md:col-span-5 md:self-end">
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
+                    <div className="md:col-span-3">
                       <SearchInput
+                        label="Search Customer"
                         value={customerSearch}
                         onChange={setCustomerSearch}
                         onKeyDown={preventEnterSubmit}
-                        placeholder="Search customer (name, phone, GSTIN)..."
-                        ariaLabel="Search customer"
+                        placeholder="Name / phone..."
+                        ariaLabel="Search Customer"
                       />
                     </div>
-                    <div className="flex items-end gap-2 md:col-span-7">
+                    <div className="flex items-end gap-2 md:col-span-9">
                       <div className="min-w-0 flex-1">
                         <Select
                           label="Customer"
@@ -668,31 +704,46 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <Input
-                      label="Invoice Date"
-                      type="date"
-                      required
-                      value={invoiceDate}
-                      onChange={(e) => setInvoiceDate(e.target.value)}
-                      onKeyDown={preventEnterSubmit}
-                    />
-                    <Input
-                      label="Due Date"
-                      type="date"
-                      value={dueDate}
-                      onChange={(e) => setDueDate(e.target.value)}
-                      onKeyDown={preventEnterSubmit}
-                    />
-                    <Select
-                      label="GST Supply Type"
-                      value={supplyTypeOverride}
-                      onChange={(e) => setSupplyTypeOverride(e.target.value as SupplyType)}
-                      onKeyDown={preventEnterSubmit}
-                    >
-                      <option value="INTRA_STATE">Intra-State (CGST + SGST)</option>
-                      <option value="INTER_STATE">Inter-State (IGST)</option>
-                    </Select>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                    <div className="sm:col-span-3">
+                      <DateInput
+                        label="Invoice Date"
+                        required
+                        value={invoiceDate}
+                        onValidityChange={setInvoiceDateValid}
+                        onChange={(iso) => {
+                          setInvoiceDate(iso);
+                          setIsDirtyBill(true);
+                        }}
+                        onKeyDown={preventEnterSubmit}
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <DateInput
+                        label="Due Date"
+                        value={dueDate}
+                        onValidityChange={setDueDateValid}
+                        onChange={(iso) => {
+                          setDueDate(iso);
+                          setIsDirtyBill(true);
+                        }}
+                        onKeyDown={preventEnterSubmit}
+                      />
+                    </div>
+                    <div className="sm:col-span-6">
+                      <Select
+                        label="GST Supply Type"
+                        value={supplyTypeOverride}
+                        onChange={(e) => {
+                          setSupplyTypeOverride(e.target.value as SupplyType);
+                          setIsDirtyBill(true);
+                        }}
+                        onKeyDown={preventEnterSubmit}
+                      >
+                        <option value="INTRA_STATE">Intra-State (CGST + SGST)</option>
+                        <option value="INTER_STATE">Inter-State (IGST)</option>
+                      </Select>
+                    </div>
                   </div>
                 </div>
 
@@ -745,447 +796,478 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
               <Card
                 title={editingDraftId ? 'Bill Items (Editing Draft)' : 'Bill Items'}
-                subtitle="Use Tab to move quickly across quantity, rate, and tax fields. Pressing Enter will not save the bill."
-                  actions={
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      icon={<Plus strokeWidth={1.75} className="h-[18px] w-[18px]" />}
-                      onClick={() => {
-                        const first = products.find((p) => p.stockMilli > 0) ?? products[0];
-                        if (first) addProductLine(first);
-                      }}
-                    >
-                      Add Line
-                    </Button>
-                  }
-                >
-                  {lines.length === 0 ? (
-                    <EmptyState
-                      icon={<Plus strokeWidth={1.75} className="h-[18px] w-[18px]" />}
-                      title="No items on this bill"
-                      description="Use the product search bar above or click Add Line to start adding wholesale items."
-                      action={
-                        <Button
-                          variant="secondary"
-                          onClick={() => {
-                            const first = products.find((p) => p.stockMilli > 0) ?? products[0];
-                            if (first) addProductLine(first);
-                          }}
-                        >
-                          Add First Item
-                        </Button>
-                      }
-                    />
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="ui-table table-fixed text-[13px]">
-                        <thead>
-                          <tr>
-                            <th className="w-auto px-3">Product</th>
-                            <th className="w-[78px] px-1.5 text-right">Qty</th>
-                            <th className="w-[90px] px-1.5 text-right">Rate (₹)</th>
-                            {canApplyDiscount && (
-                              <th className="w-[68px] px-1.5 text-right">Disc %</th>
-                            )}
-                            <th className="w-[88px] px-1.5">GST</th>
-                            <th className="hidden w-[84px] px-2 text-right 2xl:table-cell">Taxable</th>
-                            <th className="w-[92px] px-3 text-right">Total</th>
-                            <th className="w-[42px] px-1.5" aria-label="Remove item" />
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {lines.map((line, idx) => {
-                            const prod = productMap.get(line.productId);
-                            const calc = computedLines[idx];
-                            const exceedsStock =
-                              !settings?.allowNegativeStock && prod
-                                ? qtyToMilli(line.qtyStr || '0') > prod.stockMilli
-                                : false;
-                            return (
-                              <tr key={idx}>
-                                <td className="px-3 py-2">
-                                  <select
-                                    aria-label={`Line ${idx + 1} product`}
-                                    value={line.productId}
+                subtitle="Tab moves across fields; Enter will not save the bill."
+                actions={
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<Plus strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                    onClick={() => {
+                      const first = products.find((p) => p.stockMilli > 0) ?? products[0];
+                      if (first) addProductLine(first);
+                    }}
+                  >
+                    Add Line
+                  </Button>
+                }
+              >
+                {lines.length === 0 ? (
+                  <EmptyState
+                    icon={<Plus strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                    title="No items on this bill"
+                    description="Use the product search bar above or click Add Line to start adding wholesale items."
+                    action={
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
+                          const first = products.find((p) => p.stockMilli > 0) ?? products[0];
+                          if (first) addProductLine(first);
+                        }}
+                      >
+                        Add First Item
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="ui-table table-fixed text-[13px]">
+                      <thead>
+                        <tr>
+                          <th className="w-auto !px-3">Product</th>
+                          <th className="w-[62px] whitespace-nowrap !px-1 text-right">Qty</th>
+                          <th className="w-[92px] whitespace-nowrap !px-1 text-right">Rate (₹)</th>
+                          {canApplyDiscount && (
+                            <th className="w-[66px] whitespace-nowrap !px-1 text-right">Disc %</th>
+                          )}
+                          <th className="w-[72px] whitespace-nowrap !px-1">GST</th>
+                          <th className="hidden w-[84px] whitespace-nowrap !px-2 text-right 2xl:table-cell">
+                            Taxable
+                          </th>
+                          <th className="w-[84px] whitespace-nowrap !px-2.5 text-right">Total</th>
+                          <th className="w-[32px] !px-0.5" aria-label="Remove item" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {lines.map((line, idx) => {
+                          const prod = productMap.get(line.productId);
+                          const calc = computedLines[idx];
+                          const exceedsStock =
+                            !settings?.allowNegativeStock && prod
+                              ? qtyToMilli(line.qtyStr || '0') > prod.stockMilli
+                              : false;
+                          return (
+                            <tr key={idx}>
+                              <td className="!px-3 py-2">
+                                <select
+                                  aria-label={`Line ${idx + 1} product`}
+                                  value={line.productId}
+                                  onKeyDown={preventEnterSubmit}
+                                  onChange={(e) => {
+                                    const selected = productMap.get(Number(e.target.value));
+                                    setIsDirtyBill(true);
+                                    setLines((prev) =>
+                                      prev.map((row, i) =>
+                                        i === idx && selected
+                                          ? {
+                                              ...row,
+                                              productId: selected.id,
+                                              unitPriceStr: paiseToDecimalString(
+                                                selected.sellingPricePaise,
+                                              ),
+                                              gstBps: selected.gstBps,
+                                            }
+                                          : row,
+                                      ),
+                                    );
+                                  }}
+                                  title={
+                                    prod
+                                      ? `${prod.name} (${prod.sku}) — Stock: ${formatQty(prod.stockMilli, prod.unit)}`
+                                      : undefined
+                                  }
+                                  className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-2.5 text-[13px] text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+                                >
+                                  {products.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name} ({formatQty(p.stockMilli, p.unit)})
+                                    </option>
+                                  ))}
+                                </select>
+                                {exceedsStock && (
+                                  <p className="mt-1 text-[12px] font-medium text-olive-danger">
+                                    Only {formatQty(prod?.stockMilli ?? 0, prod?.unit)} available
+                                  </p>
+                                )}
+                              </td>
+                              <td className="!px-1 py-2">
+                                <input
+                                  type="number"
+                                  aria-label={`Line ${idx + 1} quantity`}
+                                  step="0.001"
+                                  min="0.001"
+                                  value={line.qtyStr}
+                                  onKeyDown={preventEnterSubmit}
+                                  onChange={(e) => {
+                                    setIsDirtyBill(true);
+                                    setLines((prev) =>
+                                      prev.map((row, i) =>
+                                        i === idx ? { ...row, qtyStr: e.target.value } : row,
+                                      ),
+                                    );
+                                  }}
+                                  className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-1.5 text-right text-[14px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+                                />
+                              </td>
+                              <td className="!px-1 py-2">
+                                <input
+                                  type="number"
+                                  aria-label={`Line ${idx + 1} rate`}
+                                  step="0.01"
+                                  min="0"
+                                  value={line.unitPriceStr}
+                                  onKeyDown={preventEnterSubmit}
+                                  onChange={(e) => {
+                                    setIsDirtyBill(true);
+                                    setLines((prev) =>
+                                      prev.map((row, i) =>
+                                        i === idx ? { ...row, unitPriceStr: e.target.value } : row,
+                                      ),
+                                    );
+                                  }}
+                                  className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-2 text-right text-[14px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+                                />
+                              </td>
+                              {canApplyDiscount && (
+                                <td className="!px-1 py-2">
+                                  <input
+                                    type="number"
+                                    aria-label={`Line ${idx + 1} discount percent`}
+                                    step="0.1"
+                                    min="0"
+                                    max="100"
+                                    value={line.discountPctStr}
                                     onKeyDown={preventEnterSubmit}
                                     onChange={(e) => {
-                                      const selected = productMap.get(Number(e.target.value));
+                                      setIsDirtyBill(true);
                                       setLines((prev) =>
                                         prev.map((row, i) =>
-                                          i === idx && selected
-                                            ? {
-                                                ...row,
-                                                productId: selected.id,
-                                                unitPriceStr: paiseToDecimalString(
-                                                  selected.sellingPricePaise,
-                                                ),
-                                                gstBps: selected.gstBps,
-                                              }
+                                          i === idx
+                                            ? { ...row, discountPctStr: e.target.value }
                                             : row,
                                         ),
                                       );
                                     }}
-                                    title={prod ? `${prod.name} (${prod.sku})` : undefined}
-                                    className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-2 text-[13px] text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+                                    className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-1.5 text-right text-[14px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+                                  />
+                                </td>
+                              )}
+                              <td className="!px-1 py-2">
+                                <select
+                                  aria-label={`Line ${idx + 1} GST rate`}
+                                  value={line.gstBps}
+                                  onKeyDown={preventEnterSubmit}
+                                  onChange={(e) => {
+                                    setIsDirtyBill(true);
+                                    setLines((prev) =>
+                                      prev.map((row, i) =>
+                                        i === idx ? { ...row, gstBps: Number(e.target.value) } : row,
+                                      ),
+                                    );
+                                  }}
+                                  className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-1.5 text-[13px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+                                >
+                                  {GST_RATE_SLABS.map((g) => (
+                                    <option key={g.bps} value={g.bps}>
+                                      {formatGstRate(g.bps)}
+                                    </option>
+                                  ))}
+                                </select>
+                                <p className="mt-0.5 text-right text-[11px] tabular-nums text-olive-muted">
+                                  {formatINR(calc?.totalTaxPaise ?? 0)}
+                                </p>
+                              </td>
+                              <td className="hidden !px-2 py-2 text-right tabular-nums text-olive-muted 2xl:table-cell">
+                                {formatINR(calc?.taxablePaise ?? 0)}
+                              </td>
+                              <td className="!px-2.5 py-2 text-right font-semibold tabular-nums text-olive-ink">
+                                {formatINR(calc?.lineTotalPaise ?? 0)}
+                              </td>
+                              <td className="!px-0.5 py-2 text-center">
+                                {lines.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setIsDirtyBill(true);
+                                      setLines((prev) => prev.filter((_, i) => i !== idx));
+                                    }}
+                                    title={`Remove line ${idx + 1}`}
+                                    aria-label={`Remove line ${idx + 1}`}
+                                    className="rounded-[8px] p-1 text-olive-muted transition-colors hover:bg-[#FBEEEC] hover:text-olive-danger"
                                   >
-                                    {products.map((p) => (
-                                      <option key={p.id} value={p.id}>
-                                        {p.name} ({p.sku}) — {formatQty(p.stockMilli, p.unit)}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  {exceedsStock && (
-                                    <p className="mt-1 text-[12px] font-medium text-olive-danger">
-                                      Only {formatQty(prod?.stockMilli ?? 0, prod?.unit)} available
-                                    </p>
-                                  )}
-                                </td>
-                                <td className="px-1.5 py-2">
-                                  <input
-                                    type="number"
-                                    aria-label={`Line ${idx + 1} quantity`}
-                                    step="0.001"
-                                    min="0.001"
-                                    value={line.qtyStr}
-                                    onKeyDown={preventEnterSubmit}
-                                    onChange={(e) =>
-                                      setLines((prev) =>
-                                        prev.map((row, i) =>
-                                          i === idx ? { ...row, qtyStr: e.target.value } : row,
-                                        ),
-                                      )
-                                    }
-                                    className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-2 text-right text-[14px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
-                                  />
-                                </td>
-                                <td className="px-1.5 py-2">
-                                  <input
-                                    type="number"
-                                    aria-label={`Line ${idx + 1} rate`}
-                                    step="0.01"
-                                    min="0"
-                                    value={line.unitPriceStr}
-                                    onKeyDown={preventEnterSubmit}
-                                    onChange={(e) =>
-                                      setLines((prev) =>
-                                        prev.map((row, i) =>
-                                          i === idx ? { ...row, unitPriceStr: e.target.value } : row,
-                                        ),
-                                      )
-                                    }
-                                    className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-2 text-right text-[14px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
-                                  />
-                                </td>
-                                {canApplyDiscount && (
-                                  <td className="px-1.5 py-2">
-                                    <input
-                                      type="number"
-                                      aria-label={`Line ${idx + 1} discount percent`}
-                                      step="0.1"
-                                      min="0"
-                                      max="100"
-                                      value={line.discountPctStr}
-                                      onKeyDown={preventEnterSubmit}
-                                      onChange={(e) =>
-                                        setLines((prev) =>
-                                          prev.map((row, i) =>
-                                            i === idx
-                                              ? { ...row, discountPctStr: e.target.value }
-                                              : row,
-                                          ),
-                                        )
-                                      }
-                                      className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-2 text-right text-[14px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
-                                    />
-                                  </td>
+                                    <Trash2 strokeWidth={1.75} className="h-[18px] w-[18px]" />
+                                  </button>
                                 )}
-                                <td className="px-1.5 py-2">
-                                  <select
-                                    aria-label={`Line ${idx + 1} GST rate`}
-                                    value={line.gstBps}
-                                    onKeyDown={preventEnterSubmit}
-                                    onChange={(e) =>
-                                      setLines((prev) =>
-                                        prev.map((row, i) =>
-                                          i === idx ? { ...row, gstBps: Number(e.target.value) } : row,
-                                        ),
-                                      )
-                                    }
-                                    className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-1.5 text-[13px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
-                                  >
-                                    {GST_RATE_SLABS.map((g) => (
-                                      <option key={g.bps} value={g.bps}>
-                                        {formatGstRate(g.bps)}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <p className="mt-0.5 text-right text-[11px] tabular-nums text-olive-muted">
-                                    {formatINR(calc?.totalTaxPaise ?? 0)}
-                                  </p>
-                                </td>
-                                <td className="hidden px-2 py-2 text-right tabular-nums text-olive-muted 2xl:table-cell">
-                                  {formatINR(calc?.taxablePaise ?? 0)}
-                                </td>
-                                <td className="px-3 py-2 text-right font-semibold tabular-nums text-olive-ink">
-                                  {formatINR(calc?.lineTotalPaise ?? 0)}
-                                </td>
-                                <td className="px-1.5 py-2 text-center">
-                                  {lines.length > 1 && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setLines((prev) => prev.filter((_, i) => i !== idx))
-                                      }
-                                      aria-label={`Remove line ${idx + 1}`}
-                                      className="rounded-[8px] p-1.5 text-olive-muted transition-colors hover:bg-[#FBEEEC] hover:text-olive-danger"
-                                    >
-                                      <Trash2 strokeWidth={1.75} className="h-[18px] w-[18px]" />
-                                    </button>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </Card>
-
-                {/* Notes Card */}
-                <Card className="p-4">
-                  <Input
-                    label="Remarks / Delivery Note (Optional)"
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    onKeyDown={preventEnterSubmit}
-                    placeholder="Transport details, packing note, or delivery remarks..."
-                  />
-                </Card>
-              </div>
-
-              {/* Right: Fixed Summary & Payment Panel (scrollable breakdown + pinned actions) */}
-              <aside className="w-full shrink-0 lg:sticky lg:top-0 lg:w-[356px] xl:w-[384px]">
-                <Card className="flex flex-col overflow-hidden lg:max-h-[calc(100vh-148px)]">
-                  <div className="flex items-center justify-between border-b border-olive-border px-4 py-3">
-                    <h3 className="text-[16px] font-semibold text-olive-ink">
-                      Bill Summary &amp; Payment
-                    </h3>
-                    {editingDraftId && <Badge tone="slate">Draft #{editingDraftId}</Badge>}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
+                )}
+              </Card>
 
-                  {/* Scrollable Breakdown & Payment Controls */}
-                  <div className="flex-1 space-y-2.5 overflow-y-auto px-4 py-2.5">
-                    <div className="space-y-1 text-[13px]">
-                      <div className="flex justify-between text-olive-muted">
-                        <span>Subtotal</span>
-                        <span className="tabular-nums text-olive-ink">
-                          {formatINR(docTotals.subtotalPaise)}
-                        </span>
-                      </div>
+              {/* Notes Card */}
+              <Card className="p-4">
+                <Input
+                  label="Remarks / Delivery Note (Optional)"
+                  value={notes}
+                  onChange={(e) => {
+                    setNotes(e.target.value);
+                    setIsDirtyBill(true);
+                  }}
+                  onKeyDown={preventEnterSubmit}
+                  placeholder="Transport details, packing note, or delivery remarks..."
+                />
+              </Card>
+            </div>
 
-                      {canApplyDiscount && (
-                        <div className="flex items-center justify-between gap-2">
-                          <label
-                            htmlFor="billing-extra-discount"
-                            className="text-[12px] font-semibold text-olive-ink"
-                          >
-                            Extra Bill Discount (₹)
-                          </label>
-                          <input
-                            id="billing-extra-discount"
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            value={extraDiscountStr}
-                            onKeyDown={preventEnterSubmit}
-                            onChange={(e) => setExtraDiscountStr(e.target.value)}
-                            className="h-8 w-24 rounded-[8px] border border-olive-border bg-white px-2.5 text-right text-[13px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
-                          />
-                        </div>
-                      )}
+            {/* Right: Fixed Summary & Payment Panel (Balance Due visible without scrolling at 1366x768) */}
+            <aside className="w-full shrink-0 lg:sticky lg:top-0 lg:w-[344px] xl:w-[380px]">
+              <Card className="flex flex-col overflow-hidden">
+                <div className="flex items-center justify-between border-b border-olive-border px-4 py-2.5">
+                  <h3 className="text-[16px] font-semibold text-olive-ink">
+                    Bill Summary &amp; Payment
+                  </h3>
+                  {editingDraftId && <Badge tone="slate">Draft #{editingDraftId}</Badge>}
+                </div>
 
-                      {(canApplyDiscount || docTotals.discountPaise > 0) && (
-                        <div className="flex justify-between text-olive-muted">
-                          <span>Discount</span>
-                          <span className="tabular-nums text-olive-ink">
-                            -{formatINR(docTotals.discountPaise)}
-                          </span>
-                        </div>
-                      )}
-
-                      <div className="flex justify-between text-olive-muted">
-                        <span>Taxable Value</span>
-                        <span className="tabular-nums text-olive-ink">
-                          {formatINR(docTotals.taxablePaise)}
-                        </span>
-                      </div>
-
-                      {supplyTypeOverride === 'INTER_STATE' ? (
-                        <div className="flex justify-between text-olive-muted">
-                          <span>IGST</span>
-                          <span className="tabular-nums text-olive-ink">
-                            {formatINR(docTotals.igstPaise)}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="flex justify-between text-olive-muted">
-                          <span>CGST + SGST</span>
-                          <span className="tabular-nums text-olive-ink">
-                            {formatINR(docTotals.cgstPaise)} + {formatINR(docTotals.sgstPaise)}
-                          </span>
-                        </div>
-                      )}
-
-                      <div className="flex justify-between text-olive-muted">
-                        <span>Round Off</span>
-                        <span className="tabular-nums text-olive-ink">
-                          {formatINR(docTotals.roundOffPaise)}
-                        </span>
-                      </div>
+                {/* Financial Breakdown + Payment Controls */}
+                <div className="space-y-2 px-4 py-2.5">
+                  <div className="space-y-1 text-[13px]">
+                    <div className="flex justify-between text-olive-muted">
+                      <span>Subtotal</span>
+                      <span className="tabular-nums text-olive-ink">
+                        {formatINR(docTotals.subtotalPaise)}
+                      </span>
                     </div>
 
-                    {/* Prominent Total Block */}
-                    <div className="rounded-[12px] border border-olive-border bg-olive-pale px-3.5 py-2.5">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
-                          Grand Total
-                        </span>
-                        <span className="text-[24px] font-bold leading-none tabular-nums text-olive-dark">
-                          {formatINR(docTotals.grandTotalPaise)}
-                        </span>
-                      </div>
-                      <p className="mt-1 truncate text-[11px] text-olive-muted" title={amountInWordsINR(docTotals.grandTotalPaise)}>
-                        {amountInWordsINR(docTotals.grandTotalPaise)}
-                      </p>
-                    </div>
-
-                    {/* Payment Method Segmented Controls */}
-                    <div className="space-y-2 border-t border-olive-border pt-2.5">
-                      <div>
-                        <p className="mb-1 text-[12px] font-semibold text-olive-ink">
-                          Payment Status
-                        </p>
-                        <SegmentedControl
-                          ariaLabel="Payment status"
-                          fullWidth
-                          value={paymentChoice}
-                          onChange={(val) => {
-                            setPaymentChoice(val);
-                            if (val === 'PARTIAL' && !payAmountStr) {
-                              setPayAmountStr('');
-                            }
+                    {canApplyDiscount && (
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="billing-extra-discount"
+                          className="text-[12px] font-semibold text-olive-ink"
+                        >
+                          Extra Bill Discount (₹)
+                        </label>
+                        <input
+                          id="billing-extra-discount"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={extraDiscountStr}
+                          onKeyDown={preventEnterSubmit}
+                          onChange={(e) => {
+                            setExtraDiscountStr(e.target.value);
+                            setIsDirtyBill(true);
                           }}
-                          options={[
-                            { value: 'PAID', label: 'Paid' },
-                            { value: 'PARTIAL', label: 'Partial' },
-                            { value: 'UNPAID', label: 'Credit' },
-                          ]}
+                          className="h-8 w-24 rounded-[8px] border border-olive-border bg-white px-2.5 text-right text-[13px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
                         />
                       </div>
+                    )}
 
-                      {paymentChoice !== 'UNPAID' && (
-                        <div className="space-y-2.5">
-                          <div>
-                            <p className="mb-1 text-[12px] font-semibold text-olive-ink">
-                              Payment Method
-                            </p>
-                            <div className="grid grid-cols-3 gap-1 rounded-[8px] border border-olive-border bg-olive-pale p-1">
-                              {COMPACT_PAYMENT_MODES.map((m) => {
-                                const selected = payMode === m.value;
-                                return (
-                                  <button
-                                    key={m.value}
-                                    type="button"
-                                    aria-pressed={selected}
-                                    onClick={() => setPayMode(m.value)}
-                                    className={`h-7 rounded-[6px] px-2 text-[12px] font-semibold transition-colors ${
-                                      selected
-                                        ? 'border border-olive-border bg-white text-olive-ink'
-                                        : 'border border-transparent text-olive-muted hover:text-olive-ink'
-                                    }`}
-                                  >
-                                    {m.label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2">
-                            <Input
-                              label="Amount Paid (₹)"
-                              type="number"
-                              step="0.01"
-                              disabled={paymentChoice === 'PAID'}
-                              value={
-                                paymentChoice === 'PAID'
-                                  ? paiseToDecimalString(docTotals.grandTotalPaise)
-                                  : payAmountStr
-                              }
-                              onKeyDown={preventEnterSubmit}
-                              onChange={(e) => setPayAmountStr(e.target.value)}
-                            />
-                            <Input
-                              label="Ref / UTR #"
-                              value={payRef}
-                              onKeyDown={preventEnterSubmit}
-                              onChange={(e) => setPayRef(e.target.value)}
-                              placeholder="Optional"
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="flex items-center justify-between rounded-[8px] border border-olive-border bg-olive-bg px-3 py-1.5 text-[13px]">
-                        <span className="font-medium text-olive-muted">Balance Due</span>
-                        <span
-                          className={`font-bold tabular-nums ${
-                            balanceDuePaise > 0 ? 'text-olive-warning' : 'text-olive-success'
-                          }`}
-                        >
-                          {formatINR(balanceDuePaise)}
+                    {(canApplyDiscount || docTotals.discountPaise > 0) && (
+                      <div className="flex justify-between text-olive-muted">
+                        <span>Discount</span>
+                        <span className="tabular-nums text-olive-ink">
+                          -{formatINR(docTotals.discountPaise)}
                         </span>
                       </div>
+                    )}
+
+                    <div className="flex justify-between text-olive-muted">
+                      <span>Taxable Value</span>
+                      <span className="tabular-nums text-olive-ink">
+                        {formatINR(docTotals.taxablePaise)}
+                      </span>
+                    </div>
+
+                    {supplyTypeOverride === 'INTER_STATE' ? (
+                      <div className="flex justify-between text-olive-muted">
+                        <span>IGST</span>
+                        <span className="tabular-nums text-olive-ink">
+                          {formatINR(docTotals.igstPaise)}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex justify-between text-olive-muted">
+                        <span>CGST + SGST</span>
+                        <span className="tabular-nums text-olive-ink">
+                          {formatINR(docTotals.cgstPaise)} + {formatINR(docTotals.sgstPaise)}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex justify-between text-olive-muted">
+                      <span>Round Off</span>
+                      <span className="tabular-nums text-olive-ink">
+                        {formatINR(docTotals.roundOffPaise)}
+                      </span>
                     </div>
                   </div>
 
-                  {/* Pinned Always-Visible Save & Print Footer */}
-                  <div className="shrink-0 space-y-2 border-t border-olive-border bg-olive-bg px-4 py-3">
-                    <Button
-                      type="button"
-                      className="w-full"
-                      loading={saving}
-                      icon={<Receipt strokeWidth={1.75} className="h-[18px] w-[18px]" />}
-                      onClick={() => handleSave(true, false)}
+                  {/* Prominent Total Block */}
+                  <div className="rounded-[12px] border border-olive-border bg-olive-pale px-3 py-2">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+                        Grand Total
+                      </span>
+                      <span className="text-[24px] font-bold leading-none tabular-nums text-olive-dark">
+                        {formatINR(docTotals.grandTotalPaise)}
+                      </span>
+                    </div>
+                    <p
+                      className="mt-1 truncate text-[11px] text-olive-muted"
+                      title={amountInWordsINR(docTotals.grandTotalPaise)}
                     >
-                      Save &amp; Generate Invoice
-                    </Button>
-                    <div className="grid grid-cols-2 gap-2">
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        loading={saving}
-                        icon={<Save strokeWidth={1.75} className="h-[18px] w-[18px]" />}
-                        onClick={() => handleSave(false, false)}
+                      {amountInWordsINR(docTotals.grandTotalPaise)}
+                    </p>
+                  </div>
+
+                  {/* Payment Method Segmented Controls */}
+                  <div className="space-y-2 border-t border-olive-border pt-2">
+                    <div>
+                      <p className="mb-1 text-[12px] font-semibold text-olive-ink">Payment Status</p>
+                      <SegmentedControl
+                        ariaLabel="Payment status"
+                        fullWidth
+                        value={paymentChoice}
+                        onChange={(val) => {
+                          setPaymentChoice(val);
+                          setIsDirtyBill(true);
+                          if (val === 'PARTIAL' && !payAmountStr) {
+                            setPayAmountStr('');
+                          }
+                        }}
+                        options={[
+                          { value: 'PAID', label: 'Paid' },
+                          { value: 'PARTIAL', label: 'Partial' },
+                          { value: 'UNPAID', label: 'Credit' },
+                        ]}
+                      />
+                    </div>
+
+                    {paymentChoice !== 'UNPAID' && (
+                      <div className="space-y-2">
+                        <div>
+                          <p className="mb-1 text-[12px] font-semibold text-olive-ink">
+                            Payment Method
+                          </p>
+                          <div className="grid grid-cols-6 gap-1 rounded-[8px] border border-olive-border bg-olive-pale p-1">
+                            {COMPACT_PAYMENT_MODES.map((m) => {
+                              const selected = payMode === m.value;
+                              return (
+                                <button
+                                  key={m.value}
+                                  type="button"
+                                  aria-pressed={selected}
+                                  title={m.label}
+                                  onClick={() => {
+                                    setPayMode(m.value);
+                                    setIsDirtyBill(true);
+                                  }}
+                                  className={`h-7 rounded-[6px] px-1 text-[11px] font-semibold transition-colors ${
+                                    selected
+                                      ? 'border border-olive-border bg-white text-olive-ink'
+                                      : 'border border-transparent text-olive-muted hover:text-olive-ink'
+                                  }`}
+                                >
+                                  {m.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <Input
+                            label="Amount Paid (₹)"
+                            type="number"
+                            step="0.01"
+                            disabled={paymentChoice === 'PAID'}
+                            value={
+                              paymentChoice === 'PAID'
+                                ? paiseToDecimalString(docTotals.grandTotalPaise)
+                                : payAmountStr
+                            }
+                            onKeyDown={preventEnterSubmit}
+                            onChange={(e) => {
+                              setPayAmountStr(e.target.value);
+                              setIsDirtyBill(true);
+                            }}
+                          />
+                          <Input
+                            label="Ref / UTR #"
+                            value={payRef}
+                            onKeyDown={preventEnterSubmit}
+                            onChange={(e) => {
+                              setPayRef(e.target.value);
+                              setIsDirtyBill(true);
+                            }}
+                            placeholder="Optional"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between rounded-[8px] border border-olive-border bg-olive-bg px-3 py-1.5 text-[14px]">
+                      <span className="font-semibold text-olive-ink">Balance Due</span>
+                      <span
+                        className={`font-bold tabular-nums ${
+                          balanceDuePaise > 0 ? 'text-olive-warning' : 'text-olive-success'
+                        }`}
                       >
-                        Save Draft
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        loading={saving}
-                        icon={<Printer strokeWidth={1.75} className="h-[18px] w-[18px]" />}
-                        onClick={() => handleSave(true, true)}
-                      >
-                        Save &amp; Print
-                      </Button>
+                        {formatINR(balanceDuePaise)}
+                      </span>
                     </div>
                   </div>
-                </Card>
-              </aside>
-            </div>
+                </div>
+
+                {/* Pinned Always-Visible Save & Print Footer */}
+                <div className="shrink-0 space-y-2 border-t border-olive-border bg-olive-bg px-4 py-2.5">
+                  <Button
+                    type="button"
+                    className="w-full"
+                    loading={saving}
+                    icon={<Receipt strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                    onClick={() => handleSave(true, false)}
+                  >
+                    Save &amp; Generate Invoice
+                  </Button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      loading={saving}
+                      icon={<Save strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                      onClick={() => handleSave(false, false)}
+                    >
+                      Save Draft
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      loading={saving}
+                      icon={<Printer strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                      onClick={() => handleSave(true, true)}
+                    >
+                      Save &amp; Print
+                    </Button>
+                  </div>
+                </div>
+              </Card>
+            </aside>
+          </div>
         )
       ) : (
         /* Invoice History View */
@@ -1195,7 +1277,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
               value={search}
               onChange={setSearch}
               placeholder="Search invoice #, customer name, or GSTIN..."
-              className="min-w-[220px] flex-1"
+              className="min-w-[180px] flex-1"
             />
             <select
               aria-label="Filter by invoice status"
@@ -1219,19 +1301,19 @@ export const BillingPage: React.FC<BillingPageProps> = ({
               <option value="PARTIAL">Partial</option>
               <option value="UNPAID">Unpaid</option>
             </select>
-            <input
-              type="date"
-              aria-label="From date"
+            <DateInput
+              ariaLabel="From date"
+              placeholder="From DD/MM/YYYY"
               value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="h-10 rounded-[8px] border border-olive-border bg-white px-3 text-[14px] text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+              onChange={setFromDate}
+              className="w-[178px] shrink-0"
             />
-            <input
-              type="date"
-              aria-label="To date"
+            <DateInput
+              ariaLabel="To date"
+              placeholder="To DD/MM/YYYY"
               value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="h-10 rounded-[8px] border border-olive-border bg-white px-3 text-[14px] text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+              onChange={setToDate}
+              className="w-[178px] shrink-0"
             />
           </div>
 
@@ -1245,8 +1327,8 @@ export const BillingPage: React.FC<BillingPageProps> = ({
             <EmptyState
               icon={<Receipt strokeWidth={1.75} className="h-[18px] w-[18px]" />}
               title="No sales bills found"
-              description="Switch to Create Bill or click Create New Bill to issue your first GST invoice."
-              action={<Button onClick={openNewInvoice}>Create New Bill</Button>}
+              description="Switch to Create Bill or click New Bill in the sidebar to issue your first GST invoice."
+              action={<Button onClick={requestNewBill}>Create Bill</Button>}
             />
           ) : (
             <div className="overflow-x-auto">
@@ -1270,11 +1352,11 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                       <td className="whitespace-nowrap px-3 font-mono text-[13px] font-semibold text-olive-dark">
                         {inv.invoiceNumber}
                       </td>
-                      <td className="whitespace-nowrap px-3 text-[13px] text-olive-muted">
-                        {inv.invoiceDate.slice(0, 10)}
+                      <td className="whitespace-nowrap px-3 text-[13px] tabular-nums text-olive-muted">
+                        {formatDateDDMMYYYY(inv.invoiceDate)}
                       </td>
                       <td
-                        className="max-w-[170px] truncate px-3 font-medium text-olive-ink"
+                        className="max-w-[180px] truncate px-3 font-medium text-olive-ink"
                         title={inv.customerName}
                       >
                         {inv.customerName}
@@ -1309,10 +1391,11 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                               <Button
                                 variant="ghost"
                                 size="sm"
+                                title="Edit Draft"
+                                aria-label="Edit draft"
+                                icon={<Edit2 strokeWidth={1.75} className="h-[18px] w-[18px]" />}
                                 onClick={() => openDraftEditor(inv)}
-                              >
-                                Edit
-                              </Button>
+                              />
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -1351,7 +1434,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                                 aria-label="Print or Reprint"
                                 icon={<Printer strokeWidth={1.75} className="h-[18px] w-[18px]" />}
                                 onClick={() => handlePrint(inv.id)}
-                                title="Print / Reprint"
+                                title="Print / Reprint Invoice"
                               />
                               {inv.status === 'FINALIZED' && (
                                 <Button
@@ -1500,7 +1583,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         title={`Invoice ${previewInvoice?.invoiceNumber ?? ''}`}
         subtitle={
           previewInvoice
-            ? `${previewInvoice.customerName} • ${previewInvoice.invoiceDate.slice(0, 10)}`
+            ? `${previewInvoice.customerName} • ${formatDateDDMMYYYY(previewInvoice.invoiceDate)}`
             : ''
         }
         maxWidthClass="max-w-4xl"
@@ -1547,9 +1630,14 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                 <p className="font-mono font-semibold text-olive-ink">
                   {previewInvoice.invoiceNumber}
                 </p>
-                <p className="text-olive-muted">
-                  Date: {previewInvoice.invoiceDate.slice(0, 10)}
+                <p className="tabular-nums text-olive-muted">
+                  Date: {formatDateDDMMYYYY(previewInvoice.invoiceDate)}
                 </p>
+                {previewInvoice.dueDate && (
+                  <p className="tabular-nums text-olive-muted">
+                    Due: {formatDateDDMMYYYY(previewInvoice.dueDate)}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1637,6 +1725,19 @@ export const BillingPage: React.FC<BillingPageProps> = ({
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={confirmNewBillOpen}
+        onClose={() => setConfirmNewBillOpen(false)}
+        onConfirm={() => {
+          setConfirmNewBillOpen(false);
+          startFreshBillAndFocus();
+        }}
+        title="Start a New Bill?"
+        message="You have unsaved entries on the current bill. Starting a new bill will clear those unfinished items."
+        confirmLabel="Discard & Start New"
+        variant="danger"
+      />
 
       <ConfirmDialog
         open={!!cancelTarget}

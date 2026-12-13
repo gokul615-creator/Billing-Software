@@ -136,7 +136,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   onQuickNewInvoice,
   onLogout,
   currentUser,
-  businessName,
+  businessName: _businessName,
   businessGstin,
   logoDataUrl,
   children,
@@ -147,11 +147,11 @@ export const AppShell: React.FC<AppShellProps> = ({
     <div className="flex h-screen w-screen overflow-hidden bg-olive-bg text-olive-ink">
       {/* 240px Dark Olive Sidebar */}
       <aside className="flex w-[240px] shrink-0 flex-col bg-olive-sidebar text-white">
-        <div className="border-b border-white/10 px-4 py-4">
+        <div className="border-b border-white/10 px-4 py-3">
           <GarudaLogo logoDataUrl={logoDataUrl} subtitle="Wholesale Billing" theme="dark" />
         </div>
 
-        <div className="px-4 pt-4 pb-2">
+        <div className="px-3 pt-3 pb-1">
           <button
             type="button"
             onClick={onQuickNewInvoice}
@@ -162,14 +162,14 @@ export const AppShell: React.FC<AppShellProps> = ({
           </button>
         </div>
 
-        <nav aria-label="Primary Navigation" className="flex-1 space-y-4 overflow-y-auto px-3 py-3">
+        <nav aria-label="Primary Navigation" className="flex-1 space-y-2.5 overflow-y-auto px-3 py-2">
           {GROUP_ORDER.map((group) => {
             const items = visibleItems.filter((item) => item.group === group);
             if (items.length === 0) return null;
 
             return (
-              <div key={group} className="space-y-1">
-                <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-olive-light/55">
+              <div key={group} className="space-y-0.5">
+                <p className="px-3 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-olive-light/55">
                   {group}
                 </p>
                 {items.map((item) => {
@@ -181,7 +181,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                       type="button"
                       aria-current={active ? 'page' : undefined}
                       onClick={() => onNavigate(item.key)}
-                      className={`relative flex h-10 w-full items-center gap-3 rounded-[8px] px-3 text-[14px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-olive-light ${
+                      className={`relative flex h-9 w-full items-center gap-3 rounded-[8px] px-3 text-[14px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-olive-light ${
                         active
                           ? 'bg-olive-light font-semibold text-olive-ink'
                           : 'font-medium text-olive-light/90 hover:bg-olive-sidebarHover hover:text-white'
@@ -209,8 +209,8 @@ export const AppShell: React.FC<AppShellProps> = ({
         </nav>
 
         {/* Bottom User Profile, Offline Storage & Logout */}
-        <div className="border-t border-white/10 bg-[#2C3B23] p-4">
-          <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="border-t border-white/10 bg-[#2C3B23] px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="truncate text-[14px] font-semibold text-white" title={currentUser.displayName}>
                 {currentUser.displayName}
@@ -239,25 +239,22 @@ export const AppShell: React.FC<AppShellProps> = ({
             </button>
           </div>
 
-          <div className="space-y-1 border-t border-white/10 pt-2 text-[12px] text-olive-light/70">
-            <div className="flex items-center gap-1.5 text-olive-light">
+          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/10 pt-2 text-[12px] text-olive-light/80">
+            <div className="flex min-w-0 items-center gap-1.5">
               <HardDrive strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-olive-light" />
               <span className="truncate font-medium">Offline Local Storage</span>
             </div>
-            <p className="truncate text-[12px] font-medium text-white/90" title={businessName}>
-              {businessName || 'GARUDA PACKS'}
-            </p>
             {businessGstin && (
-              <p className="truncate font-mono text-[11px] text-olive-light/65">
-                GSTIN: {businessGstin}
-              </p>
+              <span className="truncate font-mono text-[10px] text-olive-light/70" title={`GSTIN: ${businessGstin}`}>
+                {businessGstin}
+              </span>
             )}
           </div>
         </div>
       </aside>
 
       {/* Main Content Area */}
-      <main className="min-w-0 flex-1 overflow-y-auto px-6 py-6">{children}</main>
+      <main className="min-w-0 flex-1 overflow-y-auto px-4 py-4 xl:px-6 xl:py-6">{children}</main>
     </div>
   );
 };

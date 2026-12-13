@@ -163,13 +163,7 @@ const AppContent: React.FC = () => {
           />
         );
       case 'billing':
-        return (
-          <BillingPage
-            currentUser={currentUser}
-            openNewOnMount={openNewInvoice}
-            onConsumedOpenNew={() => setOpenNewInvoice(false)}
-          />
-        );
+        return null;
       case 'purchases':
         return (
           <PurchasesPage
@@ -216,7 +210,17 @@ const AppContent: React.FC = () => {
       businessGstin={businessGstin}
       logoDataUrl={logoDataUrl}
     >
-      {renderPage()}
+      {hasPermission(currentUser.role, 'billing.view') && (
+        <div className={safeNav === 'billing' ? 'block' : 'hidden'}>
+          <BillingPage
+            currentUser={currentUser}
+            isVisible={safeNav === 'billing'}
+            openNewOnMount={openNewInvoice}
+            onConsumedOpenNew={() => setOpenNewInvoice(false)}
+          />
+        </div>
+      )}
+      {safeNav !== 'billing' && renderPage()}
     </AppShell>
   );
 };
