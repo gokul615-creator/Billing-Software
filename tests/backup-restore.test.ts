@@ -9,7 +9,7 @@ import { backupService } from '../electron/services/backup.service';
 import { categoryService } from '../electron/services/category.service';
 
 describe('Phase 6: Atomic SQLite Backup & Verified Restore', () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vyapardesk-p6-'));
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'garuda-packs-p6-'));
   const dbPath = path.join(tempDir, 'wholesale.db');
   const backupsDir = path.join(tempDir, 'backups');
   const migrationsDir = path.resolve(process.cwd(), 'prisma', 'migrations');

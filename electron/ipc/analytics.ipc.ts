@@ -2,26 +2,27 @@ import { exportCsvSchema, exportHtmlPdfSchema, reportDateRangeSchema } from '../
 import { dashboardService } from '../services/dashboard.service';
 import { pdfService } from '../services/pdf.service';
 import { reportService } from '../services/report.service';
-import { registerValidatedIpc } from './utils';
+import { registerProtectedIpc } from './utils';
 
 export function registerAnalyticsIpcHandlers(): void {
-  registerValidatedIpc('dashboard:getSummary', null, () => dashboardService.getSummary());
+  registerProtectedIpc('dashboard:getSummary', 'dashboard.view', null, () =>
+    dashboardService.getSummary(),
+  );
 
-  registerValidatedIpc('reports:sales', reportDateRangeSchema, (range) =>
+  registerProtectedIpc('reports:sales', 'reports.view', reportDateRangeSchema, (range) =>
     reportService.sales(range),
   );
-  registerValidatedIpc('reports:purchases', reportDateRangeSchema, (range) =>
-    reportService.purchases(range),
+  registerProtectedIpc('reports:purchases', 'reports.view', reportDateRangeSchema, (range) =>
+    reportService.purchases(range, { redactSupplier: true }),
   );
-  registerValidatedIpc('reports:stock', null, () => reportService.stock());
-  registerValidatedIpc('reports:gst', reportDateRangeSchema, (range) => reportService.gst(range));
-  registerValidatedIpc('reports:profitLoss', reportDateRangeSchema, (range) =>
-    reportService.profitLoss(range),
+  registerProtectedIpc('reports:stock', 'reports.view', null, () => reportService.stock());
+  registerProtectedIpc('reports:gst', 'reports.view', reportDateRangeSchema, (range) =>
+    reportService.gst(range),
   );
-  registerValidatedIpc('reports:exportCsv', exportCsvSchema, (payload) =>
+  registerProtectedIpc('reports:exportCsv', 'reports.view', exportCsvSchema, (payload) =>
     reportService.exportCsv(payload),
   );
-  registerValidatedIpc('reports:exportPdf', exportHtmlPdfSchema, (payload) =>
+  registerProtectedIpc('reports:exportPdf', 'reports.view', exportHtmlPdfSchema, (payload) =>
     pdfService.exportHtmlToPdf(payload),
   );
 }

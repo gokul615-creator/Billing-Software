@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { hasPermission, UserRole } from '../../shared/constants/permissions';
 import { SalesInvoiceDTO } from '../../shared/types/api';
 import { toPaiseNumber } from '../../shared/utils/currency';
 import {
@@ -71,6 +72,8 @@ export function mapInvoice(row: InvoiceWithItems): SalesInvoiceDTO {
       lineTotalPaise: toPaiseNumber(item.lineTotalPaise),
       costPricePaiseSnapshot: toPaiseNumber(item.costPricePaiseSnapshot),
     })),
+    createdByName: row.createdByName || undefined,
+    updatedByName: row.updatedByName || undefined,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -130,31 +133,47 @@ export const invoiceService = {
     return mapInvoice(row);
   },
 
-  async save(input: {
-    id?: number;
-    customerId: number;
-    invoiceDate: string;
-    dueDate?: string | null;
-    supplyType?: 'INTRA_STATE' | 'INTER_STATE';
-    finalize: boolean;
-    extraDiscountPaise: number;
-    notes: string;
-    terms: string;
-    items: Array<{
-      productId: number;
-      qtyMilli: number;
-      unitPricePaise: number;
-      discountBps: number;
-      discountPaise: number;
-      gstBps: number;
-    }>;
-    initialPayment?: {
-      amountPaise: number;
-      paymentMode: 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE' | 'CARD' | 'OTHER';
-      referenceNo: string;
+  async save(
+    input: {
+      id?: number;
+      customerId: number;
+      invoiceDate: string;
+      dueDate?: string | null;
+      supplyType?: 'INTRA_STATE' | 'INTER_STATE';
+      finalize: boolean;
+      extraDiscountPaise: number;
       notes: string;
-    };
-  }): Promise<SalesInvoiceDTO> {
+      terms: string;
+      items: Array<{
+        productId: number;
+        qtyMilli: number;
+        unitPricePaise: number;
+        discountBps: number;
+        discountPaise: number;
+        gstBps: number;
+      }>;
+      initialPayment?: {
+        amountPaise: number;
+        paymentMode: 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE' | 'CARD' | 'OTHER';
+        referenceNo: string;
+        notes: string;
+      };
+    },
+    actor?: { id: number; name: string; role: UserRole },
+  ): Promise<SalesInvoiceDTO> {
+    if (actor && !hasPermission(actor.role, 'billing.applyDiscount')) {
+      const hasExtraDiscount = (input.extraDiscountPaise ?? 0) > 0;
+      const hasLineDiscount = input.items.some(
+        (item) => (item.discountBps ?? 0) > 0 || (item.discountPaise ?? 0) > 0,
+      );
+      if (hasExtraDiscount || hasLineDiscount) {
+        throw new AppServiceError(
+          'FORBIDDEN',
+          'Employees are not permitted to apply item or invoice discounts.',
+        );
+      }
+    }
+
     const db = getDb();
     const invoiceDate = new Date(input.invoiceDate);
     const dueDate = input.dueDate ? new Date(input.dueDate) : null;
@@ -188,8 +207,8 @@ export const invoiceService = {
       const products = await tx.product.findMany({ where: { id: { in: productIds } } });
       const productMap = new Map(products.map((p) => [p.id, p]));
 
-      // Verify stock availability aggregated by product before finalizing
-      if (input.finalize) {
+      // Verify stock availability aggregated by product before finalizing (unless explicitly permitted)
+      if (input.finalize && !settings.allowNegativeStock) {
         const requestedByProduct = new Map<number, number>();
         for (const item of input.items) {
           requestedByProduct.set(
@@ -344,6 +363,7 @@ export const invoiceService = {
           where: { id: input.id },
           data: {
             ...invoiceData,
+            ...(actor ? { updatedByUserId: actor.id, updatedByName: actor.name } : {}),
             items: { create: itemRows },
           },
           include: { items: true },
@@ -352,6 +372,10 @@ export const invoiceService = {
         invoiceRecord = await tx.salesInvoice.create({
           data: {
             ...invoiceData,
+            createdByUserId: actor?.id ?? null,
+            updatedByUserId: actor?.id ?? null,
+            createdByName: actor?.name ?? '',
+            updatedByName: actor?.name ?? '',
             items: { create: itemRows },
           },
           include: { items: true },
@@ -362,7 +386,7 @@ export const invoiceService = {
         for (const { line, product } of lineCalculations) {
           const freshProd = await tx.product.findUniqueOrThrow({ where: { id: product.id } });
           const afterMilli = freshProd.stockMilli - line.qtyMilli;
-          if (afterMilli < 0) {
+          if (!settings.allowNegativeStock && afterMilli < 0) {
             throw new AppServiceError(
               'INSUFFICIENT_STOCK',
               `Stock changed concurrently for "${freshProd.name}".`,
@@ -415,6 +439,8 @@ export const invoiceService = {
               notes:
                 input.initialPayment.notes ||
                 `Received against ${invoiceRecord.invoiceNumber}`,
+              createdByUserId: actor?.id ?? null,
+              createdByName: actor?.name ?? '',
               allocations: {
                 create: {
                   invoiceId: invoiceRecord.id,
@@ -432,7 +458,10 @@ export const invoiceService = {
     return mapInvoice(saved);
   },
 
-  async cancel(input: { id: number; reason: string }): Promise<SalesInvoiceDTO> {
+  async cancel(
+    input: { id: number; reason: string },
+    actor?: { id: number; name: string },
+  ): Promise<SalesInvoiceDTO> {
     const db = getDb();
     const updated = await db.$transaction(async (tx) => {
       const invoice = await tx.salesInvoice.findUnique({
@@ -481,6 +510,7 @@ export const invoiceService = {
           status: 'CANCELLED',
           cancellationReason: input.reason,
           cancelledAt: new Date(),
+          ...(actor ? { updatedByUserId: actor.id, updatedByName: actor.name } : {}),
         },
         include: { items: true },
       });

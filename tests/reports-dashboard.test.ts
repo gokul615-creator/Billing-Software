@@ -7,16 +7,17 @@ import { runEmbeddedMigrations } from '../electron/database/migrator';
 import { ensureDefaultSeedData } from '../electron/database/seed';
 import { customerService } from '../electron/services/customer.service';
 import { dashboardService } from '../electron/services/dashboard.service';
-import { expenseService } from '../electron/services/expense.service';
 import { invoiceService } from '../electron/services/invoice.service';
 import { productService } from '../electron/services/product.service';
 import { purchaseService } from '../electron/services/purchase.service';
 import { reportService } from '../electron/services/report.service';
 import { supplierService } from '../electron/services/supplier.service';
 
-describe('Phase 5: Dashboard KPIs, GST Summary & Profit/Loss Reports', () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vyapardesk-p5-'));
+describe('GARUDA PACKS: Dashboard Summary, GST Summary & Stock/Sales Reports', () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'garuda-packs-p5-'));
   const dbPath = path.join(tempDir, 'test.db');
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
   beforeAll(async () => {
     const prisma = await initDatabaseClient(dbPath);
@@ -24,13 +25,13 @@ describe('Phase 5: Dashboard KPIs, GST Summary & Profit/Loss Reports', () => {
     await ensureDefaultSeedData(prisma);
 
     const prod = await productService.create({
-      name: 'Cooking Palm Oil 15L',
-      sku: 'PALM-15',
+      name: '8 Inch Cake Box (50 Pcs)',
+      sku: 'GP-CAKE-8',
       barcode: '',
-      hsnCode: '1511',
+      hsnCode: '4819',
       description: '',
       categoryId: null,
-      unit: 'TIN',
+      unit: 'BUNDLE',
       purchasePricePaise: 150000, // ₹1,500
       sellingPricePaise: 180000, // ₹1,800
       mrpPaise: null,
@@ -40,13 +41,13 @@ describe('Phase 5: Dashboard KPIs, GST Summary & Profit/Loss Reports', () => {
     });
 
     const supp = await supplierService.create({
-      name: 'Coastal Refineries',
+      name: 'Coastal Packaging Co',
       contactPerson: '',
       phone: '',
       email: '',
       gstin: '',
-      address: '',
-      city: 'Chennai',
+      address: 'Chennai',
+      city: '',
       stateName: 'Tamil Nadu',
       stateCode: '33',
       pincode: '',
@@ -55,13 +56,13 @@ describe('Phase 5: Dashboard KPIs, GST Summary & Profit/Loss Reports', () => {
     });
 
     const cust = await customerService.create({
-      name: 'Surya Traders',
+      name: 'Surya Bakers',
       contactPerson: '',
       phone: '',
       email: '',
       gstin: '',
-      address: '',
-      city: 'Trichy',
+      address: 'Trichy',
+      city: '',
       stateName: 'Tamil Nadu',
       stateCode: '33',
       pincode: '',
@@ -70,11 +71,11 @@ describe('Phase 5: Dashboard KPIs, GST Summary & Profit/Loss Reports', () => {
       notes: '',
     });
 
-    // Buy 10 tins at ₹1,500 + 5% GST = ₹15,000 + ₹750 = ₹15,750
+    // Buy 10 bundles at ₹1,500 + 5% GST = ₹15,750
     await purchaseService.save({
       supplierId: supp.id,
-      supplierInvoiceNo: 'CR-001',
-      purchaseDate: '2026-12-01',
+      supplierInvoiceNo: 'CPC-001',
+      purchaseDate: todayIso,
       dueDate: null,
       finalize: true,
       extraDiscountPaise: 0,
@@ -90,10 +91,10 @@ describe('Phase 5: Dashboard KPIs, GST Summary & Profit/Loss Reports', () => {
       ],
     });
 
-    // Sell 6 tins at ₹1,800 + 5% GST = ₹10,800 + ₹540 = ₹11,340 (paid ₹5,000 immediately)
+    // Sell 6 bundles at ₹1,800 + 5% GST = ₹11,340 (paid ₹5,000 immediately)
     await invoiceService.save({
       customerId: cust.id,
-      invoiceDate: '2026-12-01',
+      invoiceDate: todayIso,
       dueDate: null,
       finalize: true,
       extraDiscountPaise: 0,
@@ -116,19 +117,6 @@ describe('Phase 5: Dashboard KPIs, GST Summary & Profit/Loss Reports', () => {
         notes: '',
       },
     });
-
-    // Operating expense ₹400
-    await expenseService.create({
-      expenseDate: '2026-12-01',
-      category: 'TRANSPORT',
-      title: 'Delivery Van Fuel',
-      vendorName: '',
-      amountPaise: 40000,
-      gstPaise: 0,
-      paymentMode: 'CASH',
-      referenceNo: '',
-      notes: '',
-    });
   });
 
   afterAll(async () => {
@@ -140,32 +128,39 @@ describe('Phase 5: Dashboard KPIs, GST Summary & Profit/Loss Reports', () => {
     }
   });
 
-  it('computes accurate dashboard KPIs, GST liability, stock valuation, and Profit & Loss', async () => {
+  it('computes accurate dashboard KPIs, GST summary, sales/purchase reports, and stock report', async () => {
     const dash = await dashboardService.getSummary();
-    expect(dash.totalSalesPaise).toBe(1134000);
-    expect(dash.totalPurchasesPaise).toBe(1575000);
-    expect(dash.totalCollectedPaise).toBe(500000);
+    expect(dash.todaySalesPaise).toBe(1134000);
+    expect(dash.totalProducts).toBe(1);
+    expect(dash.lowStockCount).toBe(1); // 4 bundles <= 5 min
     expect(dash.customerOutstandingPaise).toBe(634000);
-    expect(dash.supplierOutstandingPaise).toBe(1575000);
-    expect(dash.lowStockCount).toBe(1); // 4 tins <= 5 min
-    expect(dash.inventoryValuePaise).toBe(600000); // 4 * 1500
+    expect(dash.recentInvoices.length).toBe(1);
+    expect(dash.lowStockProducts.length).toBe(1);
 
-    const gst = await reportService.gst({ fromDate: '2026-12-01', toDate: '2026-12-31' });
+    const sales = await reportService.sales({
+      fromDate: todayIso,
+      toDate: todayIso,
+      groupBy: 'DAY',
+    });
+    expect(sales.summary.invoiceCount).toBe(1);
+    expect(sales.summary.grandTotalPaise).toBe(1134000);
+
+    const purchases = await reportService.purchases({
+      fromDate: todayIso,
+      toDate: todayIso,
+    });
+    expect(purchases.summary.purchaseCount).toBe(1);
+    expect(purchases.summary.grandTotalPaise).toBe(1575000);
+
+    const gst = await reportService.gst({ fromDate: todayIso, toDate: todayIso });
     expect(gst.outwardSupplies.totalTaxPaise).toBe(54000);
     expect(gst.inwardSupplies.totalTaxPaise).toBe(75000);
     expect(gst.netGstLiabilityPaise).toBe(-21000);
-    expect(gst.hsnSummary[0].hsnCode).toBe('1511');
-
-    const pnl = await reportService.profitLoss({ fromDate: '2026-12-01', toDate: '2026-12-31' });
-    // Revenue excl tax = 1080000, COGS = 6 * 150000 = 900000 -> Gross Profit = 180000
-    // Expenses = 40000 -> Net Profit = 140000
-    expect(pnl.revenueExclTaxPaise).toBe(1080000);
-    expect(pnl.cogsPaise).toBe(900000);
-    expect(pnl.grossProfitPaise).toBe(180000);
-    expect(pnl.operatingExpensesPaise).toBe(40000);
-    expect(pnl.netProfitPaise).toBe(140000);
+    expect(gst.hsnSummary[0].hsnCode).toBe('4819');
 
     const stock = await reportService.stock();
+    expect(stock.totalSkus).toBe(1);
+    expect(stock.lowStockSkus).toBe(1);
     expect(stock.totalCostValuationPaise).toBe(600000);
     expect(stock.totalSellingValuationPaise).toBe(720000);
   });

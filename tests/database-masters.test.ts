@@ -11,15 +11,15 @@ import { productService } from '../electron/services/product.service';
 import { settingsService } from '../electron/services/settings.service';
 import { supplierService } from '../electron/services/supplier.service';
 
-describe('Phase 2: SQLite Migrations & Master Data Services', () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vyapardesk-p2-'));
+describe('GARUDA PACKS: SQLite Migrations & Master Data Services', () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'garuda-packs-p2-'));
   const dbPath = path.join(tempDir, 'test.db');
 
   beforeAll(async () => {
     const prisma = await initDatabaseClient(dbPath);
     const migrationsDir = path.resolve(process.cwd(), 'prisma', 'migrations');
     const applied = await runEmbeddedMigrations(prisma, migrationsDir);
-    expect(applied.length).toBeGreaterThanOrEqual(1);
+    expect(applied.length).toBeGreaterThanOrEqual(2);
     await ensureDefaultSeedData(prisma);
   });
 
@@ -32,72 +32,88 @@ describe('Phase 2: SQLite Migrations & Master Data Services', () => {
     }
   });
 
-  it('seeds and updates business settings', async () => {
+  it('seeds GARUDA PACKS defaults and updates settings', async () => {
     const initial = await settingsService.get();
-    expect(initial.businessName).toBe('My Wholesale Enterprise');
+    expect(initial.businessName).toBe('GARUDA PACKS');
     expect(initial.stateCode).toBe('33');
+    expect(initial.defaultInvoiceFormat).toBe('A4_GST');
+    expect(initial.allowNegativeStock).toBe(false);
 
     const updated = await settingsService.update({
       ...initial,
-      businessName: 'Sri Lakshmi Wholesale Traders',
+      businessName: 'GARUDA PACKS',
       gstin: '33ABCDE1234F1Z5',
       stateCode: '33',
       stateName: 'Tamil Nadu',
+      defaultInvoiceFormat: 'A4_COMPACT',
     });
-    expect(updated.businessName).toBe('Sri Lakshmi Wholesale Traders');
+    expect(updated.businessName).toBe('GARUDA PACKS');
     expect(updated.gstin).toBe('33ABCDE1234F1Z5');
+    expect(updated.defaultInvoiceFormat).toBe('A4_COMPACT');
   });
 
-  it('creates categories, products with opening stock movement, customers, and suppliers', async () => {
-    const cat = await categoryService.create({ name: 'Spices', description: 'Whole spices' });
-    expect(cat.name).toBe('Spices');
+  it('creates, updates, and deletes categories, products, customers, and suppliers', async () => {
+    const cat = await categoryService.create({
+      name: 'Areca Plates',
+      description: 'Eco-friendly plates',
+    });
+    expect(cat.name).toBe('Areca Plates');
 
     const prod = await productService.create({
-      name: 'Black Pepper 25kg',
-      sku: 'sp-pep-25',
+      name: '10 Inch Areca Plate (25 Pcs)',
+      sku: 'gp-areca-10',
       barcode: '',
-      hsnCode: '0904',
-      description: 'Whole Malabar pepper',
+      hsnCode: '4602',
+      description: '',
       categoryId: cat.id,
-      unit: 'BAG',
-      purchasePricePaise: 1200000,
-      sellingPricePaise: 1450000,
-      mrpPaise: 1600000,
+      unit: 'PACKET',
+      purchasePricePaise: 9500,
+      sellingPricePaise: 12000,
+      mrpPaise: null,
       gstBps: 500,
-      stockMilli: 10000, // 10 bags
+      stockMilli: 10500, // 10.5 packets (decimal qty)
       minStockMilli: 3000,
     });
-    expect(prod.sku).toBe('SP-PEP-25');
-    expect(prod.stockMilli).toBe(10000);
+    expect(prod.sku).toBe('GP-ARECA-10');
+    expect(prod.stockMilli).toBe(10500);
+
+    // Deleting category unlinks product cleanly
+    await categoryService.delete(cat.id);
+    const reloadedProd = await productService.getById(prod.id);
+    expect(reloadedProd.categoryId).toBeNull();
+
+    // Unused product can be deleted cleanly
+    const delProd = await productService.delete(prod.id);
+    expect(delProd.deleted).toBe(true);
 
     const cust = await customerService.create({
-      name: 'Annapurna Supermart',
-      contactPerson: 'Karthik',
+      name: 'Annapurna Bakery & Sweets',
+      contactPerson: '',
       phone: '9876543210',
       email: '',
       gstin: '33AABCA1234B1Z2',
-      address: '12 Market Road',
-      city: 'Madurai',
+      address: '12 Market Road, Madurai',
+      city: '',
       stateName: 'Tamil Nadu',
       stateCode: '33',
-      pincode: '625001',
+      pincode: '',
       openingBalancePaise: 50000,
-      creditLimitPaise: 5000000,
+      creditLimitPaise: null,
       notes: '',
     });
     expect(cust.outstandingPaise).toBe(50000);
 
     const supp = await supplierService.create({
-      name: 'Kochi Spice Estates',
-      contactPerson: 'Mathew',
+      name: 'GreenLeaf Packaging Mills',
+      contactPerson: '',
       phone: '9847000000',
       email: '',
       gstin: '32AABCK1234C1Z9',
-      address: 'Spice Yard 4',
-      city: 'Kochi',
+      address: 'Kochi Industrial Estate',
+      city: '',
       stateName: 'Kerala',
       stateCode: '32',
-      pincode: '682001',
+      pincode: '',
       openingBalancePaise: 100000,
       notes: '',
     });

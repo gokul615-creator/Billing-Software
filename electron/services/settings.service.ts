@@ -19,6 +19,7 @@ function mapSettings(row: BusinessSettings): BusinessSettingsDTO {
     phone: row.phone,
     email: row.email,
     website: row.website,
+    logoDataUrl: row.logoDataUrl,
     bankName: row.bankName,
     bankAccountNumber: row.bankAccountNumber,
     bankIfsc: row.bankIfsc,
@@ -33,9 +34,11 @@ function mapSettings(row: BusinessSettings): BusinessSettingsDTO {
     expensePrefix: row.expensePrefix,
     nextExpenseNumber: row.nextExpenseNumber,
     financialYearStartMonth: row.financialYearStartMonth,
+    defaultInvoiceFormat: (row.defaultInvoiceFormat === 'A4_COMPACT' ? 'A4_COMPACT' : 'A4_GST'),
     defaultTerms: row.defaultTerms,
     invoiceFooterNote: row.invoiceFooterNote,
     enableRoundOff: row.enableRoundOff,
+    allowNegativeStock: row.allowNegativeStock,
     autoBackupOnExit: row.autoBackupOnExit,
     backupRetentionCount: row.backupRetentionCount,
     updatedAt: row.updatedAt.toISOString(),
@@ -67,6 +70,7 @@ export const settingsService = {
     phone: string;
     email: string;
     website: string;
+    logoDataUrl: string;
     bankName: string;
     bankAccountNumber: string;
     bankIfsc: string;
@@ -81,9 +85,11 @@ export const settingsService = {
     expensePrefix: string;
     nextExpenseNumber: number;
     financialYearStartMonth: number;
+    defaultInvoiceFormat: 'A4_GST' | 'A4_COMPACT';
     defaultTerms: string;
     invoiceFooterNote: string;
     enableRoundOff: boolean;
+    allowNegativeStock: boolean;
     autoBackupOnExit: boolean;
     backupRetentionCount: number;
   }): Promise<BusinessSettingsDTO> {

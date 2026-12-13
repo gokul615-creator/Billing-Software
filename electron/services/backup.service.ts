@@ -53,7 +53,7 @@ async function verifyCandidateBackupFile(candidatePath: string): Promise<void> {
     if (tables.length < 3) {
       throw new AppServiceError(
         'INVALID_BACKUP',
-        'Selected file is not a valid VyaparDesk wholesale database.',
+        'Selected file is not a valid GARUDA PACKS database.',
       );
     }
   } finally {
@@ -88,7 +88,7 @@ export const backupService = {
     const db = getDb();
     fs.mkdirSync(options.backupsDir, { recursive: true });
 
-    const fileName = `vyapardesk-${options.type.toLowerCase()}-${timestampTag()}.db`;
+    const fileName = `garuda-packs-${options.type.toLowerCase()}-${timestampTag()}.db`;
     const targetPath = path.join(options.backupsDir, fileName);
 
     await db.$executeRawUnsafe(`VACUUM INTO '${escapeSqliteString(targetPath)}';`);
@@ -136,7 +136,7 @@ export const backupService = {
   },
 
   async exportToPath(backupsDir: string): Promise<{ filePath: string | null }> {
-    const defaultName = `vyapardesk-backup-${timestampTag()}.db`;
+    const defaultName = `garuda-packs-backup-${timestampTag()}.db`;
     const result = await dialog.showSaveDialog({
       title: 'Export Database Backup',
       defaultPath: defaultName,
@@ -210,6 +210,21 @@ export const backupService = {
 
     const prisma = await initDatabaseClient(options.dbPath);
     await runEmbeddedMigrations(prisma, options.migrationsDir);
+
+    // Record the pre-restore safety snapshot inside the restored DB so the user can undo from UI
+    try {
+      await prisma.backupLog.create({
+        data: {
+          fileName: safety.fileName,
+          filePath: safety.filePath,
+          sizeBytes: BigInt(safety.sizeBytes),
+          type: 'PRE_RESTORE',
+          notes: `Safety snapshot before restoring ${path.basename(sourcePath)}`,
+        },
+      });
+    } catch {
+      // Ignore if BackupLog insert fails on legacy schema
+    }
 
     logger.info('Database restored successfully', {
       restoredFrom: sourcePath,

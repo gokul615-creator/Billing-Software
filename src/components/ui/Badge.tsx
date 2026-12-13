@@ -1,14 +1,14 @@
 import React from 'react';
 
-export type BadgeTone = 'slate' | 'green' | 'amber' | 'red' | 'blue' | 'purple';
+export type BadgeTone = 'slate' | 'green' | 'amber' | 'red' | 'blue' | 'olive';
 
 const TONES: Record<BadgeTone, string> = {
-  slate: 'bg-slate-100 text-slate-700 border-slate-200',
-  green: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  amber: 'bg-amber-50 text-amber-700 border-amber-200',
-  red: 'bg-rose-50 text-rose-700 border-rose-200',
-  blue: 'bg-blue-50 text-blue-700 border-blue-200',
-  purple: 'bg-purple-50 text-purple-700 border-purple-200',
+  slate: 'bg-[#F3F4EF] text-olive-muted border-olive-border',
+  green: 'bg-[#E9F2E6] text-olive-success border-[#C6DEC0]',
+  amber: 'bg-[#FCF5E8] text-[#9E6E1C] border-[#F0D9AA]',
+  red: 'bg-[#FBEEEC] text-olive-error border-[#EFC6C2]',
+  blue: 'bg-olive-light text-olive-deep border-[#CFD9BA]',
+  olive: 'bg-olive-light text-olive-dark border-[#CFD9BA]',
 };
 
 export const Badge: React.FC<{
@@ -17,7 +17,7 @@ export const Badge: React.FC<{
   className?: string;
 }> = ({ tone = 'slate', children, className = '' }) => (
   <span
-    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold leading-tight ${TONES[tone]} ${className}`}
+    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold leading-tight ${TONES[tone]} ${className}`}
   >
     {children}
   </span>

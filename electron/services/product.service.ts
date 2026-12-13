@@ -26,6 +26,8 @@ export function mapProduct(row: ProductWithCategory): ProductDTO {
     stockMilli: row.stockMilli,
     minStockMilli: row.minStockMilli,
     isActive: row.isActive,
+    createdByName: row.createdByName || undefined,
+    updatedByName: row.updatedByName || undefined,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -81,21 +83,24 @@ export const productService = {
     return mapProduct(row);
   },
 
-  async create(input: {
-    name: string;
-    sku: string;
-    barcode: string;
-    hsnCode: string;
-    description: string;
-    categoryId?: number | null;
-    unit: string;
-    purchasePricePaise: number;
-    sellingPricePaise: number;
-    mrpPaise?: number | null;
-    gstBps: number;
-    stockMilli: number;
-    minStockMilli: number;
-  }): Promise<ProductDTO> {
+  async create(
+    input: {
+      name: string;
+      sku: string;
+      barcode: string;
+      hsnCode: string;
+      description: string;
+      categoryId?: number | null;
+      unit: string;
+      purchasePricePaise: number;
+      sellingPricePaise: number;
+      mrpPaise?: number | null;
+      gstBps: number;
+      stockMilli: number;
+      minStockMilli: number;
+    },
+    actor?: { id: number; name: string },
+  ): Promise<ProductDTO> {
     const db = getDb();
 
     const created = await db.$transaction(async (tx) => {
@@ -114,6 +119,10 @@ export const productService = {
           gstBps: input.gstBps,
           stockMilli: input.stockMilli,
           minStockMilli: input.minStockMilli,
+          createdByUserId: actor?.id ?? null,
+          updatedByUserId: actor?.id ?? null,
+          createdByName: actor?.name ?? '',
+          updatedByName: actor?.name ?? '',
         },
         include: { category: { select: { name: true } } },
       });
@@ -141,22 +150,25 @@ export const productService = {
     return mapProduct(created);
   },
 
-  async update(input: {
-    id: number;
-    name: string;
-    sku: string;
-    barcode: string;
-    hsnCode: string;
-    description: string;
-    categoryId?: number | null;
-    unit: string;
-    purchasePricePaise: number;
-    sellingPricePaise: number;
-    mrpPaise?: number | null;
-    gstBps: number;
-    minStockMilli: number;
-    isActive?: boolean;
-  }): Promise<ProductDTO> {
+  async update(
+    input: {
+      id: number;
+      name: string;
+      sku: string;
+      barcode: string;
+      hsnCode: string;
+      description: string;
+      categoryId?: number | null;
+      unit: string;
+      purchasePricePaise: number;
+      sellingPricePaise: number;
+      mrpPaise?: number | null;
+      gstBps: number;
+      minStockMilli: number;
+      isActive?: boolean;
+    },
+    actor?: { id: number; name: string },
+  ): Promise<ProductDTO> {
     const db = getDb();
     const existing = await db.product.findUnique({ where: { id: input.id } });
     if (!existing) {
@@ -179,6 +191,7 @@ export const productService = {
         gstBps: input.gstBps,
         minStockMilli: input.minStockMilli,
         ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+        ...(actor ? { updatedByUserId: actor.id, updatedByName: actor.name } : {}),
       },
       include: { category: { select: { name: true } } },
     });
@@ -194,5 +207,32 @@ export const productService = {
       include: { category: { select: { name: true } } },
     });
     return mapProduct(updated);
+  },
+
+  async delete(id: number): Promise<{ deleted: boolean }> {
+    const db = getDb();
+    const existing = await db.product.findUnique({ where: { id } });
+    if (!existing) {
+      throw new AppServiceError('NOT_FOUND', 'Product not found');
+    }
+
+    const [salesCount, purchaseCount] = await Promise.all([
+      db.salesInvoiceItem.count({ where: { productId: id } }),
+      db.purchaseItem.count({ where: { productId: id } }),
+    ]);
+
+    if (salesCount > 0 || purchaseCount > 0) {
+      throw new AppServiceError(
+        'HAS_TRANSACTIONS',
+        'This product has existing sales or purchase records and cannot be deleted. Deactivate it instead.',
+      );
+    }
+
+    await db.$transaction(async (tx) => {
+      await tx.stockMovement.deleteMany({ where: { productId: id } });
+      await tx.product.delete({ where: { id } });
+    });
+
+    return { deleted: true };
   },
 };

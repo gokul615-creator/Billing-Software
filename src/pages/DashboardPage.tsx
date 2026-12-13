@@ -1,27 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowDownLeft,
-  ArrowUpRight,
-  Boxes,
+  ArrowRight,
+  Clock,
   IndianRupee,
+  Package,
+  Plus,
+  Receipt,
   RefreshCw,
   ShoppingBag,
-  TrendingUp,
+  UserPlus,
 } from 'lucide-react';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Legend,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import { DashboardSummaryDTO } from '@shared/types/api';
-import { formatINR, paiseToRupees } from '@shared/utils/currency';
+import { formatINR } from '@shared/utils/currency';
 import { formatQty } from '@shared/utils/quantity';
+import { GarudaLogo } from '../components/common/GarudaLogo';
 import { NavKey } from '../components/layout/AppShell';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -32,11 +25,17 @@ import { unwrapApi } from '../lib/api';
 interface DashboardPageProps {
   onNavigate: (nav: NavKey) => void;
   onQuickNewInvoice: () => void;
+  onQuickNewProduct: () => void;
+  onQuickNewCustomer: () => void;
+  onQuickNewPurchase: () => void;
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   onNavigate,
   onQuickNewInvoice,
+  onQuickNewProduct,
+  onQuickNewCustomer,
+  onQuickNewPurchase,
 }) => {
   const toast = useToast();
   const [data, setData] = useState<DashboardSummaryDTO | null>(null);
@@ -60,310 +59,247 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   if (loading || !data) {
     return (
-      <div className="flex h-64 items-center justify-center text-sm text-slate-500">
-        Loading business overview...
+      <div className="flex h-64 items-center justify-center text-sm text-olive-muted">
+        Loading daily summary...
       </div>
     );
   }
 
-  const chartData = data.salesTrend.map((pt) => ({
-    name: pt.label,
-    Sales: Number(paiseToRupees(pt.salesPaise).toFixed(2)),
-    Purchases: Number(paiseToRupees(pt.purchasesPaise).toFixed(2)),
-    Expenses: Number(paiseToRupees(pt.expensesPaise).toFixed(2)),
-  }));
-
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900">Business Performance Dashboard</h2>
-          <p className="text-xs text-slate-500">
-            Real-time snapshot of sales, purchases, receivables, payables, and warehouse stock health.
-          </p>
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-[12px] border border-olive-border bg-white px-5 py-4 shadow-sm">
+        <div className="flex items-center gap-3">
+          <GarudaLogo size="md" subtitle="Disposable Products, Packaging Materials & Baking Supplies" />
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={loadSummary}>
-            Refresh
-          </Button>
-          <Button size="sm" onClick={onQuickNewInvoice}>
-            Create GST Invoice
-          </Button>
-        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<RefreshCw className="h-3.5 w-3.5" />}
+          onClick={loadSummary}
+        >
+          Refresh
+        </Button>
       </div>
 
-      {/* Primary KPI Grid */}
+      {/* 4 Primary Summary Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="rounded-[12px] border border-olive-border bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Total Sales (Billed)</span>
-            <span className="rounded-lg bg-brand-50 p-1.5 text-brand-600">
-              <TrendingUp className="h-4 w-4" />
+            <span className="text-xs font-medium text-olive-muted">Today&apos;s Sales</span>
+            <span className="rounded-[8px] bg-olive-pale p-2 text-olive-primary">
+              <IndianRupee className="h-4 w-4" />
             </span>
           </div>
-          <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900">
-            {formatINR(data.totalSalesPaise)}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Collected: <span className="font-medium text-emerald-700">{formatINR(data.totalCollectedPaise)}</span>
+          <p className="mt-2.5 text-2xl font-bold tabular-nums text-olive-dark">
+            {formatINR(data.todaySalesPaise)}
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="rounded-[12px] border border-olive-border bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Total Purchases</span>
-            <span className="rounded-lg bg-slate-100 p-1.5 text-slate-700">
-              <ShoppingBag className="h-4 w-4" />
+            <span className="text-xs font-medium text-olive-muted">Total Products</span>
+            <span className="rounded-[8px] bg-olive-pale p-2 text-olive-primary">
+              <Package className="h-4 w-4" />
             </span>
           </div>
-          <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900">
-            {formatINR(data.totalPurchasesPaise)}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Expenses: <span className="font-medium text-slate-700">{formatINR(data.totalExpensesPaise)}</span>
+          <p className="mt-2.5 text-2xl font-bold tabular-nums text-olive-dark">
+            {data.totalProducts}
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="rounded-[12px] border border-olive-border bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Customer Receivables</span>
-            <span className="rounded-lg bg-amber-50 p-1.5 text-amber-600">
-              <ArrowDownLeft className="h-4 w-4" />
+            <span className="text-xs font-medium text-olive-muted">Low Stock Products</span>
+            <span
+              className={`rounded-[8px] p-2 ${
+                data.lowStockCount > 0
+                  ? 'bg-[#FCF5E8] text-olive-warning'
+                  : 'bg-[#E9F2E6] text-olive-success'
+              }`}
+            >
+              <AlertTriangle className="h-4 w-4" />
             </span>
           </div>
-          <p className="mt-2 text-2xl font-bold tabular-nums text-amber-700">
+          <p
+            className={`mt-2.5 text-2xl font-bold tabular-nums ${
+              data.lowStockCount > 0 ? 'text-olive-warning' : 'text-olive-success'
+            }`}
+          >
+            {data.lowStockCount}
+          </p>
+        </div>
+
+        <div className="rounded-[12px] border border-olive-border bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-olive-muted">Pending Customer Payments</span>
+            <span className="rounded-[8px] bg-[#FCF5E8] p-2 text-olive-warning">
+              <Clock className="h-4 w-4" />
+            </span>
+          </div>
+          <p className="mt-2.5 text-2xl font-bold tabular-nums text-olive-dark">
             {formatINR(data.customerOutstandingPaise)}
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Payables: <span className="font-medium text-rose-700">{formatINR(data.supplierOutstandingPaise)}</span>
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Inventory Valuation</span>
-            <span className="rounded-lg bg-emerald-50 p-1.5 text-emerald-600">
-              <Boxes className="h-4 w-4" />
-            </span>
-          </div>
-          <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900">
-            {formatINR(data.inventoryValuePaise)}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {data.totalProducts} Active SKUs •{' '}
-            <span className={data.lowStockCount > 0 ? 'font-semibold text-amber-600' : 'text-emerald-700'}>
-              {data.lowStockCount} Low Stock
-            </span>
-          </p>
         </div>
       </div>
 
-      {/* Period Sales Strip */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-5 py-3.5 shadow-sm">
-          <div>
-            <p className="text-xs font-medium text-slate-500">Today&apos;s Sales</p>
-            <p className="mt-0.5 text-lg font-bold tabular-nums text-slate-900">
-              {formatINR(data.todaySalesPaise)}
-            </p>
-          </div>
-          <IndianRupee className="h-5 w-5 text-slate-300" />
+      {/* Quick Actions */}
+      <Card title="Quick Actions">
+        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Button
+            size="lg"
+            icon={<Receipt className="h-4 w-4" />}
+            onClick={onQuickNewInvoice}
+            className="justify-start"
+          >
+            Create New Bill
+          </Button>
+          <Button
+            variant="outline"
+            size="lg"
+            icon={<Plus className="h-4 w-4 text-olive-primary" />}
+            onClick={onQuickNewProduct}
+            className="justify-start"
+          >
+            Add Product
+          </Button>
+          <Button
+            variant="outline"
+            size="lg"
+            icon={<UserPlus className="h-4 w-4 text-olive-primary" />}
+            onClick={onQuickNewCustomer}
+            className="justify-start"
+          >
+            Add Customer
+          </Button>
+          <Button
+            variant="outline"
+            size="lg"
+            icon={<ShoppingBag className="h-4 w-4 text-olive-primary" />}
+            onClick={onQuickNewPurchase}
+            className="justify-start"
+          >
+            Record Purchase
+          </Button>
         </div>
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-5 py-3.5 shadow-sm">
-          <div>
-            <p className="text-xs font-medium text-slate-500">Last 7 Days Sales</p>
-            <p className="mt-0.5 text-lg font-bold tabular-nums text-slate-900">
-              {formatINR(data.weekSalesPaise)}
-            </p>
-          </div>
-          <IndianRupee className="h-5 w-5 text-slate-300" />
-        </div>
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-5 py-3.5 shadow-sm">
-          <div>
-            <p className="text-xs font-medium text-slate-500">This Month&apos;s Sales</p>
-            <p className="mt-0.5 text-lg font-bold tabular-nums text-slate-900">
-              {formatINR(data.monthSalesPaise)}
-            </p>
-          </div>
-          <ArrowUpRight className="h-5 w-5 text-emerald-400" />
-        </div>
-      </div>
+      </Card>
 
-      {/* Chart + Low Stock Alerts */}
+      {/* Recent Sales + Low Stock */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <Card
           className="lg:col-span-2"
-          title="6-Month Trading Cashflow Trend"
-          subtitle="Monthly Sales vs Purchases vs Operating Expenses (in ₹)"
-        >
-          <div className="h-72 w-full p-4">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748b' }} />
-                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
-                <Tooltip
-                  formatter={(value) =>
-                    `₹${Number(value ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
-                  }
-                />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="Sales" fill="#2563eb" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="Purchases" fill="#0f172a" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="Expenses" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-
-        <Card
-          title="Low-Stock Alerts"
-          subtitle="Products at or below minimum threshold"
+          title="Recent Sales"
           actions={
-            <Button variant="ghost" size="sm" onClick={() => onNavigate('inventory')}>
-              Inventory
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onNavigate('billing')}
+              icon={<ArrowRight className="h-3.5 w-3.5" />}
+            >
+              View All
             </Button>
           }
         >
-          <div className="divide-y divide-slate-100">
+          {data.recentInvoices.length === 0 ? (
+            <div className="p-8 text-center text-xs text-olive-muted">
+              No sales bills recorded yet. Click &ldquo;Create New Bill&rdquo; to get started.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-olive-border bg-olive-pale/70 font-semibold uppercase tracking-wide text-olive-muted">
+                  <tr>
+                    <th className="px-4 py-2.5">Invoice #</th>
+                    <th className="px-4 py-2.5">Customer</th>
+                    <th className="px-4 py-2.5">Date</th>
+                    <th className="px-4 py-2.5 text-right">Amount</th>
+                    <th className="px-4 py-2.5">Payment Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-olive-border/60">
+                  {data.recentInvoices.map((inv) => (
+                    <tr key={inv.id} className="hover:bg-olive-pale/40">
+                      <td className="px-4 py-2.5 font-mono font-semibold text-olive-dark">
+                        {inv.invoiceNumber}
+                      </td>
+                      <td className="px-4 py-2.5 font-medium text-olive-ink">{inv.customerName}</td>
+                      <td className="px-4 py-2.5 text-olive-muted">
+                        {inv.invoiceDate.slice(0, 10)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-olive-dark">
+                        {formatINR(inv.grandTotalPaise)}
+                      </td>
+                      <td className="px-4 py-2.5">
+                        {inv.status === 'CANCELLED' ? (
+                          <Badge tone="red">Cancelled</Badge>
+                        ) : inv.status === 'DRAFT' ? (
+                          <Badge tone="slate">Draft</Badge>
+                        ) : (
+                          <Badge
+                            tone={
+                              inv.paymentStatus === 'PAID'
+                                ? 'green'
+                                : inv.paymentStatus === 'PARTIAL'
+                                  ? 'amber'
+                                  : 'red'
+                            }
+                          >
+                            {inv.paymentStatus === 'PAID'
+                              ? 'Paid'
+                              : inv.paymentStatus === 'PARTIAL'
+                                ? 'Partial'
+                                : 'Unpaid'}
+                          </Badge>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+
+        <Card
+          title="Low Stock"
+          actions={
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onNavigate('stock')}
+              icon={<ArrowRight className="h-3.5 w-3.5" />}
+            >
+              Stock
+            </Button>
+          }
+        >
+          <div className="divide-y divide-olive-border/60">
             {data.lowStockProducts.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">
-                All active SKUs are above minimum stock levels.
+              <div className="p-8 text-center text-xs text-olive-muted">
+                All active products are sufficiently stocked.
               </div>
             ) : (
               data.lowStockProducts.map((p) => (
-                <div key={p.id} className="flex items-center justify-between px-4 py-2.5">
-                  <div className="min-w-0 pr-2">
-                    <p className="truncate text-xs font-semibold text-slate-900">{p.name}</p>
-                    <p className="font-mono text-[10px] text-slate-400">{p.sku}</p>
+                <div key={p.id} className="flex items-center justify-between px-4 py-3">
+                  <div className="min-w-0 pr-3">
+                    <p className="truncate text-xs font-semibold text-olive-ink">{p.name}</p>
+                    <p className="font-mono text-[11px] text-olive-muted">{p.sku}</p>
                   </div>
                   <div className="shrink-0 text-right">
-                    <span
-                      className={`inline-flex items-center gap-1 text-xs font-bold tabular-nums ${
-                        p.stockMilli <= 0 ? 'text-rose-600' : 'text-amber-600'
+                    <p
+                      className={`text-xs font-bold tabular-nums ${
+                        p.stockMilli <= 0 ? 'text-olive-error' : 'text-olive-warning'
                       }`}
                     >
-                      <AlertTriangle className="h-3 w-3" />
                       {formatQty(p.stockMilli, p.unit)}
-                    </span>
-                    <p className="text-[10px] text-slate-400">
+                    </p>
+                    <p className="text-[10px] text-olive-muted">
                       Min: {formatQty(p.minStockMilli, p.unit)}
                     </p>
                   </div>
                 </div>
               ))
             )}
-          </div>
-        </Card>
-      </div>
-
-      {/* Recent Transactions */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <Card
-          title="Recent Sales Invoices"
-          actions={
-            <Button variant="ghost" size="sm" onClick={() => onNavigate('billing')}>
-              View All
-            </Button>
-          }
-        >
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-100 bg-slate-50 text-slate-500">
-                <tr>
-                  <th className="px-4 py-2.5">Invoice #</th>
-                  <th className="px-4 py-2.5">Customer</th>
-                  <th className="px-4 py-2.5">Payment</th>
-                  <th className="px-4 py-2.5 text-right">Total</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {data.recentInvoices.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="px-4 py-8 text-center text-slate-400">
-                      No invoices yet
-                    </td>
-                  </tr>
-                ) : (
-                  data.recentInvoices.map((inv) => (
-                    <tr key={inv.id}>
-                      <td className="px-4 py-2.5 font-mono font-medium">{inv.invoiceNumber}</td>
-                      <td className="px-4 py-2.5">{inv.customerName}</td>
-                      <td className="px-4 py-2.5">
-                        <Badge
-                          tone={
-                            inv.status === 'CANCELLED'
-                              ? 'red'
-                              : inv.paymentStatus === 'PAID'
-                                ? 'green'
-                                : 'amber'
-                          }
-                        >
-                          {inv.status === 'CANCELLED' ? 'Cancelled' : inv.paymentStatus}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
-                        {formatINR(inv.grandTotalPaise)}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-
-        <Card
-          title="Recent Purchases"
-          actions={
-            <Button variant="ghost" size="sm" onClick={() => onNavigate('purchases')}>
-              View All
-            </Button>
-          }
-        >
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-100 bg-slate-50 text-slate-500">
-                <tr>
-                  <th className="px-4 py-2.5">Purchase #</th>
-                  <th className="px-4 py-2.5">Supplier</th>
-                  <th className="px-4 py-2.5">Payment</th>
-                  <th className="px-4 py-2.5 text-right">Total</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {data.recentPurchases.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="px-4 py-8 text-center text-slate-400">
-                      No purchases yet
-                    </td>
-                  </tr>
-                ) : (
-                  data.recentPurchases.map((pur) => (
-                    <tr key={pur.id}>
-                      <td className="px-4 py-2.5 font-mono font-medium">{pur.purchaseNumber}</td>
-                      <td className="px-4 py-2.5">{pur.supplierName}</td>
-                      <td className="px-4 py-2.5">
-                        <Badge
-                          tone={
-                            pur.status === 'CANCELLED'
-                              ? 'red'
-                              : pur.paymentStatus === 'PAID'
-                                ? 'green'
-                                : 'amber'
-                          }
-                        >
-                          {pur.status === 'CANCELLED' ? 'Cancelled' : pur.paymentStatus}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
-                        {formatINR(pur.grandTotalPaise)}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
           </div>
         </Card>
       </div>

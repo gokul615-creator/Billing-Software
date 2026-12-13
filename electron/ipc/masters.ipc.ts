@@ -16,8 +16,7 @@ import { categoryService } from '../services/category.service';
 import { customerService } from '../services/customer.service';
 import { productService } from '../services/product.service';
 import { settingsService } from '../services/settings.service';
-import { supplierService } from '../services/supplier.service';
-import { registerValidatedIpc } from './utils';
+import { AppServiceError, registerProtectedIpc } from './utils';
 
 const toggleActiveSchema = z.object({
   id: idSchema,
@@ -27,63 +26,83 @@ const toggleActiveSchema = z.object({
 const optionalSearchSchema = z.string().trim().optional();
 
 export function registerMasterIpcHandlers(): void {
-  // Settings
-  registerValidatedIpc('settings:get', null, () => settingsService.get());
-  registerValidatedIpc('settings:update', businessSettingsUpdateSchema, (input) =>
+  // Settings: read permitted for billing context; update strictly Admin only
+  registerProtectedIpc('settings:get', 'billing.view', null, () => settingsService.get());
+  registerProtectedIpc('settings:update', 'settings.manage', businessSettingsUpdateSchema, (input) =>
     settingsService.update(input),
   );
 
   // Categories
-  registerValidatedIpc('categories:list', null, () => categoryService.list());
-  registerValidatedIpc('categories:create', categoryCreateSchema, (input) =>
+  registerProtectedIpc('categories:list', 'categories.view', null, () => categoryService.list());
+  registerProtectedIpc('categories:create', 'categories.manage', categoryCreateSchema, (input) =>
     categoryService.create(input),
   );
-  registerValidatedIpc('categories:update', categoryUpdateSchema, (input) =>
+  registerProtectedIpc('categories:update', 'categories.manage', categoryUpdateSchema, (input) =>
     categoryService.update(input),
+  );
+  registerProtectedIpc('categories:delete', 'categories.manage', idSchema, (id) =>
+    categoryService.delete(id),
   );
 
   // Products
-  registerValidatedIpc('products:list', productListFilterSchema, (filter) =>
+  registerProtectedIpc('products:list', 'products.view', productListFilterSchema, (filter) =>
     productService.list(filter),
   );
-  registerValidatedIpc('products:getById', idSchema, (id) => productService.getById(id));
-  registerValidatedIpc('products:create', productCreateSchema, (input) =>
-    productService.create(input),
+  registerProtectedIpc('products:getById', 'products.view', idSchema, (id) =>
+    productService.getById(id),
   );
-  registerValidatedIpc('products:update', productUpdateSchema, (input) =>
-    productService.update(input),
+  registerProtectedIpc('products:create', 'products.create', productCreateSchema, (input, user) =>
+    productService.create(input, { id: user.id, name: user.displayName }),
   );
-  registerValidatedIpc('products:toggleActive', toggleActiveSchema, ({ id, isActive }) =>
-    productService.toggleActive(id, isActive),
+  registerProtectedIpc('products:update', 'products.update', productUpdateSchema, (input, user) =>
+    productService.update(input, { id: user.id, name: user.displayName }),
+  );
+  registerProtectedIpc(
+    'products:toggleActive',
+    'products.delete',
+    toggleActiveSchema,
+    ({ id, isActive }) => productService.toggleActive(id, isActive),
+  );
+  registerProtectedIpc('products:delete', 'products.delete', idSchema, (id) =>
+    productService.delete(id),
   );
 
   // Customers
-  registerValidatedIpc('customers:list', optionalSearchSchema, (search) =>
+  registerProtectedIpc('customers:list', 'customers.view', optionalSearchSchema, (search) =>
     customerService.list(search),
   );
-  registerValidatedIpc('customers:getById', idSchema, (id) => customerService.getById(id));
-  registerValidatedIpc('customers:create', customerCreateSchema, (input) =>
-    customerService.create(input),
+  registerProtectedIpc('customers:getById', 'customers.view', idSchema, (id) =>
+    customerService.getById(id),
   );
-  registerValidatedIpc('customers:update', customerUpdateSchema, (input) =>
-    customerService.update(input),
+  registerProtectedIpc('customers:create', 'customers.create', customerCreateSchema, (input, user) =>
+    customerService.create(input, { id: user.id, name: user.displayName }),
   );
-  registerValidatedIpc('customers:toggleActive', toggleActiveSchema, ({ id, isActive }) =>
-    customerService.toggleActive(id, isActive),
+  registerProtectedIpc('customers:update', 'customers.update', customerUpdateSchema, (input, user) =>
+    customerService.update(input, { id: user.id, name: user.displayName }),
+  );
+  registerProtectedIpc(
+    'customers:toggleActive',
+    'customers.delete',
+    toggleActiveSchema,
+    ({ id, isActive }) => customerService.toggleActive(id, isActive),
+  );
+  registerProtectedIpc('customers:delete', 'customers.delete', idSchema, (id) =>
+    customerService.delete(id),
   );
 
-  // Suppliers
-  registerValidatedIpc('suppliers:list', optionalSearchSchema, (search) =>
-    supplierService.list(search),
+  // Suppliers: explicitly blocked across all roles to protect private supplier details
+  const supplierBlocked = async (): Promise<never> => {
+    throw new AppServiceError('FORBIDDEN', 'Supplier information is private and disabled.');
+  };
+  registerProtectedIpc('suppliers:list', 'suppliers.view', optionalSearchSchema, supplierBlocked);
+  registerProtectedIpc('suppliers:getById', 'suppliers.view', idSchema, supplierBlocked);
+  registerProtectedIpc('suppliers:create', 'suppliers.manage', supplierCreateSchema, supplierBlocked);
+  registerProtectedIpc('suppliers:update', 'suppliers.manage', supplierUpdateSchema, supplierBlocked);
+  registerProtectedIpc(
+    'suppliers:toggleActive',
+    'suppliers.manage',
+    toggleActiveSchema,
+    supplierBlocked,
   );
-  registerValidatedIpc('suppliers:getById', idSchema, (id) => supplierService.getById(id));
-  registerValidatedIpc('suppliers:create', supplierCreateSchema, (input) =>
-    supplierService.create(input),
-  );
-  registerValidatedIpc('suppliers:update', supplierUpdateSchema, (input) =>
-    supplierService.update(input),
-  );
-  registerValidatedIpc('suppliers:toggleActive', toggleActiveSchema, ({ id, isActive }) =>
-    supplierService.toggleActive(id, isActive),
-  );
+  registerProtectedIpc('suppliers:delete', 'suppliers.manage', idSchema, supplierBlocked);
 }

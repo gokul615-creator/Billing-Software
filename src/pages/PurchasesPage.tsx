@@ -5,13 +5,11 @@ import {
   BusinessSettingsDTO,
   ProductDTO,
   PurchaseDTO,
-  SupplierDTO,
 } from '@shared/types/api';
 import { formatINR, paiseToDecimalString, rupeesToPaise } from '@shared/utils/currency';
 import {
   calculateDocumentTotals,
   calculateLineItem,
-  determineSupplyType,
   formatGstRate,
   SupplyType,
 } from '@shared/utils/gst';
@@ -26,7 +24,7 @@ import { Input } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
 import { Select } from '../components/ui/Select';
 import { useToast } from '../hooks/useToast';
-import { unwrapApi } from '../lib/api';
+import { formatLocalDateInput, unwrapApi } from '../lib/api';
 
 interface PurchaseLineDraft {
   productId: number;
@@ -36,10 +34,19 @@ interface PurchaseLineDraft {
   gstBps: number;
 }
 
-export const PurchasesPage: React.FC = () => {
+type PurchasePaymentChoice = 'PAID' | 'PARTIAL' | 'UNPAID';
+
+interface PurchasesPageProps {
+  openNewOnMount?: boolean;
+  onConsumedOpenNew?: () => void;
+}
+
+export const PurchasesPage: React.FC<PurchasesPageProps> = ({
+  openNewOnMount,
+  onConsumedOpenNew,
+}) => {
   const toast = useToast();
   const [purchases, setPurchases] = useState<PurchaseDTO[]>([]);
-  const [suppliers, setSuppliers] = useState<SupplierDTO[]>([]);
   const [products, setProducts] = useState<ProductDTO[]>([]);
   const [settings, setSettings] = useState<BusinessSettingsDTO | null>(null);
   const [loading, setLoading] = useState(true);
@@ -52,14 +59,12 @@ export const PurchasesPage: React.FC = () => {
   // Editor state
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingDraftId, setEditingDraftId] = useState<number | undefined>(undefined);
-  const [supplierId, setSupplierId] = useState('');
   const [supplierInvoiceNo, setSupplierInvoiceNo] = useState('');
-  const [purchaseDate, setPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [dueDate, setDueDate] = useState('');
+  const [purchaseDate, setPurchaseDate] = useState(() => formatLocalDateInput());
   const [supplyTypeOverride, setSupplyTypeOverride] = useState<SupplyType>('INTRA_STATE');
   const [lines, setLines] = useState<PurchaseLineDraft[]>([]);
   const [notes, setNotes] = useState('');
-  const [payNow, setPayNow] = useState(false);
+  const [paymentChoice, setPaymentChoice] = useState<PurchasePaymentChoice>('UNPAID');
   const [payAmountStr, setPayAmountStr] = useState('');
   const [payMode, setPayMode] = useState<PaymentMode>('BANK_TRANSFER');
   const [payRef, setPayRef] = useState('');
@@ -71,7 +76,7 @@ export const PurchasesPage: React.FC = () => {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [purs, supps, prods, sett] = await Promise.all([
+      const [purs, prods, sett] = await Promise.all([
         unwrapApi(
           window.api.purchases.list({
             search: search || undefined,
@@ -80,12 +85,10 @@ export const PurchasesPage: React.FC = () => {
             toDate: toDate || undefined,
           }),
         ),
-        unwrapApi(window.api.suppliers.list()),
         unwrapApi(window.api.products.list()),
         unwrapApi(window.api.settings.get()),
       ]);
       setPurchases(purs);
-      setSuppliers(supps.filter((s) => s.isActive));
       setProducts(prods.filter((p) => p.isActive));
       setSettings(sett);
     } catch (err) {
@@ -102,19 +105,16 @@ export const PurchasesPage: React.FC = () => {
 
   const productMap = new Map(products.map((p) => [p.id, p]));
 
-  const openNewPurchase = () => {
-    if (suppliers.length === 0 || products.length === 0) {
-      toast.info('Setup required', 'Add at least one active supplier and one active product first.');
+  const openNewPurchase = useCallback(() => {
+    if (products.length === 0) {
+      toast.info('Setup required', 'Add at least one active product first.');
       return;
     }
-    const firstSupp = suppliers[0];
     const firstProd = products[0];
     setEditingDraftId(undefined);
-    setSupplierId(String(firstSupp.id));
     setSupplierInvoiceNo('');
-    setPurchaseDate(new Date().toISOString().slice(0, 10));
-    setDueDate('');
-    setSupplyTypeOverride(determineSupplyType(settings?.stateCode, firstSupp.stateCode));
+    setPurchaseDate(formatLocalDateInput());
+    setSupplyTypeOverride('INTRA_STATE');
     setLines([
       {
         productId: firstProd.id,
@@ -125,19 +125,24 @@ export const PurchasesPage: React.FC = () => {
       },
     ]);
     setNotes('');
-    setPayNow(false);
+    setPaymentChoice('UNPAID');
     setPayAmountStr('');
     setPayMode('BANK_TRANSFER');
     setPayRef('');
     setEditorOpen(true);
-  };
+  }, [products, toast]);
+
+  useEffect(() => {
+    if (openNewOnMount && !loading && settings) {
+      openNewPurchase();
+      onConsumedOpenNew?.();
+    }
+  }, [openNewOnMount, loading, settings, openNewPurchase, onConsumedOpenNew]);
 
   const openDraftEditor = (p: PurchaseDTO) => {
     setEditingDraftId(p.id);
-    setSupplierId(String(p.supplierId));
     setSupplierInvoiceNo(p.supplierInvoiceNo);
     setPurchaseDate(p.purchaseDate.slice(0, 10));
-    setDueDate(p.dueDate ? p.dueDate.slice(0, 10) : '');
     setSupplyTypeOverride(p.supplyType);
     setLines(
       p.items.map((item) => ({
@@ -149,17 +154,9 @@ export const PurchasesPage: React.FC = () => {
       })),
     );
     setNotes(p.notes);
-    setPayNow(false);
+    setPaymentChoice('UNPAID');
     setPayAmountStr('');
     setEditorOpen(true);
-  };
-
-  const handleSupplierChange = (newSupplierId: string) => {
-    setSupplierId(newSupplierId);
-    const supp = suppliers.find((s) => s.id === Number(newSupplierId));
-    if (supp) {
-      setSupplyTypeOverride(determineSupplyType(settings?.stateCode, supp.stateCode));
-    }
   };
 
   const computedLines = lines.map((l) =>
@@ -174,17 +171,28 @@ export const PurchasesPage: React.FC = () => {
 
   const docTotals = calculateDocumentTotals(computedLines, settings?.enableRoundOff ?? true);
 
+  const effectivePaidPaise =
+    paymentChoice === 'PAID'
+      ? docTotals.grandTotalPaise
+      : paymentChoice === 'PARTIAL'
+        ? rupeesToPaise(payAmountStr || '0')
+        : 0;
+
   const handleSavePurchase = async (finalize: boolean) => {
-    if (!supplierId || lines.length === 0) return;
+    if (lines.length === 0) return;
+    if (finalize && paymentChoice === 'PARTIAL' && effectivePaidPaise <= 0) {
+      toast.error('Enter paid amount', 'Enter the partial amount paid or choose Unpaid.');
+      return;
+    }
+
     setSaving(true);
     try {
       await unwrapApi(
         window.api.purchases.save({
           id: editingDraftId,
-          supplierId: Number(supplierId),
           supplierInvoiceNo,
           purchaseDate,
-          dueDate: dueDate || null,
+          dueDate: null,
           supplyType: supplyTypeOverride,
           finalize,
           extraDiscountPaise: 0,
@@ -197,9 +205,9 @@ export const PurchasesPage: React.FC = () => {
             gstBps: l.gstBps,
           })),
           initialPayment:
-            finalize && payNow && rupeesToPaise(payAmountStr || '0') > 0
+            finalize && effectivePaidPaise > 0
               ? {
-                  amountPaise: rupeesToPaise(payAmountStr),
+                  amountPaise: effectivePaidPaise,
                   paymentMode: payMode,
                   referenceNo: payRef,
                   notes: '',
@@ -207,9 +215,7 @@ export const PurchasesPage: React.FC = () => {
               : undefined,
         }),
       );
-      toast.success(
-        finalize ? 'Purchase received & stock updated' : 'Purchase draft saved',
-      );
+      toast.success(finalize ? 'Purchase saved & stock added' : 'Draft saved');
       setEditorOpen(false);
       await loadAll();
     } catch (err) {
@@ -241,9 +247,9 @@ export const PurchasesPage: React.FC = () => {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-slate-900">Purchase Management</h2>
-          <p className="text-xs text-slate-500">
-            Record incoming stock from suppliers, input GST, and track supplier payables.
+          <h2 className="text-lg font-semibold text-olive-dark">Purchases</h2>
+          <p className="text-xs text-olive-muted">
+            Record stock purchases, update available stock automatically, and manage purchase history.
           </p>
         </div>
         <Button icon={<Plus className="h-4 w-4" />} onClick={openNewPurchase}>
@@ -252,17 +258,17 @@ export const PurchasesPage: React.FC = () => {
       </div>
 
       <Card>
-        <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4">
+        <div className="flex flex-wrap items-center gap-3 border-b border-olive-border p-4">
           <SearchInput
             value={search}
             onChange={setSearch}
-            placeholder="Search purchase #, supplier bill #, or supplier..."
+            placeholder="Search purchase # or bill reference #..."
             className="w-72 flex-1 min-w-[220px]"
           />
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700"
+            className="h-9 rounded-[8px] border border-olive-border bg-white px-3 text-sm text-olive-ink"
           >
             <option value="">All Statuses</option>
             <option value="RECEIVED">Received</option>
@@ -273,55 +279,67 @@ export const PurchasesPage: React.FC = () => {
             type="date"
             value={fromDate}
             onChange={(e) => setFromDate(e.target.value)}
-            className="h-9 rounded-lg border border-slate-300 px-2.5 text-xs text-slate-700"
+            className="h-9 rounded-[8px] border border-olive-border px-2.5 text-xs text-olive-ink"
           />
           <input
             type="date"
             value={toDate}
             onChange={(e) => setToDate(e.target.value)}
-            className="h-9 rounded-lg border border-slate-300 px-2.5 text-xs text-slate-700"
+            className="h-9 rounded-[8px] border border-olive-border px-2.5 text-xs text-olive-ink"
           />
         </div>
 
         {loading ? (
-          <div className="py-12 text-center text-sm text-slate-500">Loading purchases...</div>
+          <div className="py-12 text-center text-sm text-olive-muted">Loading purchases...</div>
         ) : purchases.length === 0 ? (
           <EmptyState
             icon={<ShoppingBag className="h-6 w-6" />}
-            title="No purchase records found"
-            description="Record supplier purchases to automatically add inventory and track payables."
+            title="No purchases recorded yet"
+            description="Record purchase bills to automatically add purchased quantities to stock."
             action={<Button onClick={openNewPurchase}>Record First Purchase</Button>}
           />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <thead className="border-b border-olive-border bg-olive-pale/70 text-xs font-semibold uppercase tracking-wide text-olive-muted">
                 <tr>
                   <th className="px-4 py-3">Purchase #</th>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Supplier</th>
+                  <th className="px-4 py-3">Purchase Date</th>
                   <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Payment</th>
-                  <th className="px-4 py-3 text-right">Grand Total</th>
+                  <th className="px-4 py-3 text-right">Total Amount</th>
                   <th className="px-4 py-3 text-right">Balance</th>
+                  <th className="px-4 py-3">Payment Status</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-olive-border/60">
                 {purchases.map((p) => (
-                  <tr key={p.id} className="hover:bg-slate-50/70">
+                  <tr key={p.id} className="hover:bg-olive-pale/40">
                     <td className="px-4 py-3">
-                      <p className="font-mono text-xs font-semibold text-slate-900">{p.purchaseNumber}</p>
+                      <p className="font-mono text-xs font-semibold text-olive-dark">
+                        {p.purchaseNumber}
+                      </p>
                       {p.supplierInvoiceNo && (
-                        <p className="text-[11px] text-slate-500">Bill: {p.supplierInvoiceNo}</p>
+                        <p className="text-[11px] text-olive-muted">Ref: {p.supplierInvoiceNo}</p>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">{p.purchaseDate.slice(0, 10)}</td>
-                    <td className="px-4 py-3 font-medium text-slate-900">{p.supplierName}</td>
+                    <td className="px-4 py-3 text-xs text-olive-muted">
+                      {p.purchaseDate.slice(0, 10)}
+                    </td>
                     <td className="px-4 py-3">
-                      <Badge tone={p.status === 'RECEIVED' ? 'green' : p.status === 'DRAFT' ? 'blue' : 'red'}>
+                      <Badge
+                        tone={
+                          p.status === 'RECEIVED' ? 'green' : p.status === 'DRAFT' ? 'olive' : 'red'
+                        }
+                      >
                         {p.status}
                       </Badge>
+                    </td>
+                    <td className="px-4 py-3 text-right font-semibold tabular-nums text-olive-dark">
+                      {formatINR(p.grandTotalPaise)}
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums text-olive-error">
+                      {formatINR(p.balancePaise)}
                     </td>
                     <td className="px-4 py-3">
                       <Badge
@@ -330,29 +348,27 @@ export const PurchasesPage: React.FC = () => {
                             ? 'green'
                             : p.paymentStatus === 'PARTIAL'
                               ? 'amber'
-                              : 'slate'
+                              : 'red'
                         }
                       >
                         {p.paymentStatus}
                       </Badge>
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold tabular-nums text-slate-900">
-                      {formatINR(p.grandTotalPaise)}
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-rose-700">
-                      {formatINR(p.balancePaise)}
-                    </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1">
                         {p.status === 'DRAFT' ? (
                           <>
-                            <Button variant="ghost" size="sm" onClick={() => openDraftEditor(p)}>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => openDraftEditor(p)}
+                            >
                               Edit
                             </Button>
                             <Button
                               variant="ghost"
                               size="sm"
-                              icon={<Trash2 className="h-3.5 w-3.5 text-rose-600" />}
+                              icon={<Trash2 className="h-3.5 w-3.5 text-olive-error" />}
                               onClick={() => handleDeleteDraft(p.id)}
                             />
                           </>
@@ -370,7 +386,7 @@ export const PurchasesPage: React.FC = () => {
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                icon={<Ban className="h-3.5 w-3.5 text-rose-600" />}
+                                icon={<Ban className="h-3.5 w-3.5 text-olive-error" />}
                                 onClick={() => setCancelTarget(p)}
                               >
                                 Cancel
@@ -392,8 +408,8 @@ export const PurchasesPage: React.FC = () => {
       <Modal
         open={editorOpen}
         onClose={() => setEditorOpen(false)}
-        title={editingDraftId ? 'Edit Draft Purchase' : 'Record New Purchase'}
-        subtitle="Receiving a purchase increases product stock and records input GST atomically"
+        title={editingDraftId ? 'Edit Draft Purchase' : 'Record Purchase'}
+        subtitle="Receiving a purchase automatically adds stock to your inventory"
         maxWidthClass="max-w-5xl"
         footer={
           <>
@@ -405,35 +421,21 @@ export const PurchasesPage: React.FC = () => {
               onClick={() => handleSavePurchase(false)}
               loading={saving}
             >
-              Save as Draft
+              Save Draft
             </Button>
             <Button onClick={() => handleSavePurchase(true)} loading={saving}>
-              Receive & Update Stock
+              Save &amp; Receive Stock
             </Button>
           </>
         }
       >
-        <div className="space-y-5">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-5">
-            <div className="md:col-span-2">
-              <Select
-                label="Supplier"
-                required
-                value={supplierId}
-                onChange={(e) => handleSupplierChange(e.target.value)}
-              >
-                {suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} {s.stateCode ? `(${s.stateCode})` : ''}
-                  </option>
-                ))}
-              </Select>
-            </div>
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <Input
-              label="Supplier Bill #"
+              label="Reference / Bill #"
               value={supplierInvoiceNo}
               onChange={(e) => setSupplierInvoiceNo(e.target.value)}
-              placeholder="e.g. SUP-4421"
+              placeholder="Optional"
             />
             <Input
               label="Purchase Date"
@@ -452,20 +454,20 @@ export const PurchasesPage: React.FC = () => {
             </Select>
           </div>
 
-          <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <div className="overflow-x-auto rounded-[10px] border border-olive-border">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 font-semibold uppercase text-slate-500">
+              <thead className="border-b border-olive-border bg-olive-pale/70 font-semibold uppercase text-olive-muted">
                 <tr>
                   <th className="px-3 py-2.5">Product</th>
                   <th className="w-24 px-2 py-2.5">Qty</th>
-                  <th className="w-28 px-2 py-2.5">Cost / Unit (₹)</th>
+                  <th className="w-28 px-2 py-2.5">Purchase Rate (₹)</th>
                   <th className="w-24 px-2 py-2.5">Disc (₹)</th>
                   <th className="w-24 px-2 py-2.5">GST %</th>
                   <th className="w-28 px-3 py-2.5 text-right">Line Total</th>
                   <th className="w-10 px-2 py-2.5" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-olive-border/60">
                 {lines.map((line, idx) => {
                   const calc = computedLines[idx];
                   return (
@@ -488,7 +490,7 @@ export const PurchasesPage: React.FC = () => {
                               ),
                             );
                           }}
-                          className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                          className="w-full rounded-[6px] border border-olive-border bg-white px-2 py-1.5 text-xs"
                         >
                           {products.map((p) => (
                             <option key={p.id} value={p.id}>
@@ -505,10 +507,12 @@ export const PurchasesPage: React.FC = () => {
                           value={line.qtyStr}
                           onChange={(e) =>
                             setLines((prev) =>
-                              prev.map((row, i) => (i === idx ? { ...row, qtyStr: e.target.value } : row)),
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, qtyStr: e.target.value } : row,
+                              ),
                             )
                           }
-                          className="w-full rounded border border-slate-300 px-2 py-1.5 text-right tabular-nums"
+                          className="w-full rounded-[6px] border border-olive-border px-2 py-1.5 text-right tabular-nums"
                         />
                       </td>
                       <td className="px-2 py-2">
@@ -524,7 +528,7 @@ export const PurchasesPage: React.FC = () => {
                               ),
                             )
                           }
-                          className="w-full rounded border border-slate-300 px-2 py-1.5 text-right tabular-nums"
+                          className="w-full rounded-[6px] border border-olive-border px-2 py-1.5 text-right tabular-nums"
                         />
                       </td>
                       <td className="px-2 py-2">
@@ -540,7 +544,7 @@ export const PurchasesPage: React.FC = () => {
                               ),
                             )
                           }
-                          className="w-full rounded border border-slate-300 px-2 py-1.5 text-right tabular-nums"
+                          className="w-full rounded-[6px] border border-olive-border px-2 py-1.5 text-right tabular-nums"
                         />
                       </td>
                       <td className="px-2 py-2">
@@ -553,7 +557,7 @@ export const PurchasesPage: React.FC = () => {
                               ),
                             )
                           }
-                          className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                          className="w-full rounded-[6px] border border-olive-border bg-white px-2 py-1.5"
                         >
                           {GST_RATE_SLABS.map((g) => (
                             <option key={g.bps} value={g.bps}>
@@ -562,7 +566,7 @@ export const PurchasesPage: React.FC = () => {
                           ))}
                         </select>
                       </td>
-                      <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                      <td className="px-3 py-2 text-right font-semibold tabular-nums text-olive-dark">
                         {formatINR(calc.lineTotalPaise)}
                       </td>
                       <td className="px-2 py-2 text-center">
@@ -570,7 +574,7 @@ export const PurchasesPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
-                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            className="rounded p-1 text-olive-muted hover:bg-[#FBEEEC] hover:text-olive-error"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -581,7 +585,7 @@ export const PurchasesPage: React.FC = () => {
                 })}
               </tbody>
             </table>
-            <div className="border-t border-slate-100 bg-slate-50 px-3 py-2">
+            <div className="border-t border-olive-border bg-olive-pale/50 px-3 py-2">
               <Button
                 variant="outline"
                 size="sm"
@@ -601,34 +605,51 @@ export const PurchasesPage: React.FC = () => {
                   ]);
                 }}
               >
-                Add Item Line
+                Add Product
               </Button>
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
-                <input
-                  type="checkbox"
-                  checked={payNow}
-                  onChange={(e) => {
-                    setPayNow(e.target.checked);
-                    if (e.target.checked && !payAmountStr) {
-                      setPayAmountStr(paiseToDecimalString(docTotals.grandTotalPaise));
-                    }
-                  }}
-                  className="h-4 w-4 rounded border-slate-300 text-brand-600"
-                />
-                Record Supplier Payment Now
-              </label>
-              {payNow && (
-                <div className="grid grid-cols-3 gap-2.5 pt-1">
+            <div className="space-y-3 rounded-[10px] border border-olive-border bg-olive-pale/40 p-4">
+              <div>
+                <p className="mb-1.5 text-xs font-medium text-olive-ink">Payment Status</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { key: 'UNPAID', label: 'Credit (Unpaid)' },
+                      { key: 'PARTIAL', label: 'Partial Pay' },
+                      { key: 'PAID', label: 'Paid in Full' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setPaymentChoice(opt.key)}
+                      className={`rounded-[8px] border px-2.5 py-2 text-xs font-semibold transition ${
+                        paymentChoice === opt.key
+                          ? 'border-olive-primary bg-olive-light text-olive-dark'
+                          : 'border-olive-border bg-white text-olive-muted hover:bg-olive-pale'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {paymentChoice !== 'UNPAID' && (
+                <div className="grid grid-cols-3 gap-2.5">
                   <Input
                     label="Paid (₹)"
                     type="number"
                     step="0.01"
-                    value={payAmountStr}
+                    disabled={paymentChoice === 'PAID'}
+                    value={
+                      paymentChoice === 'PAID'
+                        ? paiseToDecimalString(docTotals.grandTotalPaise)
+                        : payAmountStr
+                    }
                     onChange={(e) => setPayAmountStr(e.target.value)}
                   />
                   <Select
@@ -649,47 +670,50 @@ export const PurchasesPage: React.FC = () => {
                   />
                 </div>
               )}
+
               <Input
-                label="Notes"
+                label="Notes (Optional)"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Transport / LR number or remarks..."
+                placeholder="Transport / remarks..."
               />
             </div>
 
-            <div className="space-y-1.5 rounded-lg border border-slate-200 bg-white p-4 text-xs">
-              <div className="flex justify-between text-slate-600">
+            <div className="space-y-1.5 rounded-[10px] border border-olive-border bg-white p-4 text-xs">
+              <div className="flex justify-between text-olive-muted">
                 <span>Subtotal</span>
                 <span className="tabular-nums">{formatINR(docTotals.subtotalPaise)}</span>
               </div>
-              <div className="flex justify-between text-slate-600">
+              <div className="flex justify-between text-olive-muted">
                 <span>Taxable Value</span>
                 <span className="tabular-nums">{formatINR(docTotals.taxablePaise)}</span>
               </div>
               {supplyTypeOverride === 'INTER_STATE' ? (
-                <div className="flex justify-between text-slate-600">
+                <div className="flex justify-between text-olive-muted">
                   <span>IGST</span>
                   <span className="tabular-nums">{formatINR(docTotals.igstPaise)}</span>
                 </div>
               ) : (
                 <>
-                  <div className="flex justify-between text-slate-600">
+                  <div className="flex justify-between text-olive-muted">
                     <span>CGST</span>
                     <span className="tabular-nums">{formatINR(docTotals.cgstPaise)}</span>
                   </div>
-                  <div className="flex justify-between text-slate-600">
+                  <div className="flex justify-between text-olive-muted">
                     <span>SGST</span>
                     <span className="tabular-nums">{formatINR(docTotals.sgstPaise)}</span>
                   </div>
                 </>
               )}
-              <div className="flex justify-between text-slate-500">
+              <div className="flex justify-between text-olive-muted">
                 <span>Round Off</span>
                 <span className="tabular-nums">{formatINR(docTotals.roundOffPaise)}</span>
               </div>
-              <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900">
+              <div className="flex justify-between border-t border-olive-border pt-2 text-base font-bold text-olive-dark">
                 <span>Grand Total</span>
-                <span className="tabular-nums">{formatINR(docTotals.grandTotalPaise)}</span>
+                <span className="tabular-nums text-olive-primary">
+                  {formatINR(docTotals.grandTotalPaise)}
+                </span>
               </div>
             </div>
           </div>
@@ -701,39 +725,51 @@ export const PurchasesPage: React.FC = () => {
         open={!!viewPurchase}
         onClose={() => setViewPurchase(null)}
         title={`Purchase ${viewPurchase?.purchaseNumber ?? ''}`}
-        subtitle={viewPurchase ? `${viewPurchase.supplierName} • ${viewPurchase.purchaseDate.slice(0, 10)}` : ''}
+        subtitle={
+          viewPurchase
+            ? `${viewPurchase.supplierInvoiceNo ? `Ref ${viewPurchase.supplierInvoiceNo} • ` : ''}${viewPurchase.purchaseDate.slice(0, 10)}`
+            : ''
+        }
         maxWidthClass="max-w-3xl"
       >
         {viewPurchase && (
           <div className="space-y-4">
-            <div className="overflow-x-auto rounded-lg border border-slate-200">
+            <div className="overflow-x-auto rounded-[10px] border border-olive-border">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                <thead className="border-b border-olive-border bg-olive-pale text-olive-dark">
                   <tr>
                     <th className="px-3 py-2">Product</th>
                     <th className="px-3 py-2 text-right">Qty</th>
-                    <th className="px-3 py-2 text-right">Cost</th>
+                    <th className="px-3 py-2 text-right">Rate</th>
                     <th className="px-3 py-2 text-right">GST</th>
                     <th className="px-3 py-2 text-right">Total</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-olive-border/60">
                   {viewPurchase.items.map((item) => (
                     <tr key={item.id}>
-                      <td className="px-3 py-2 font-medium">{item.productName}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatQty(item.qtyMilli, item.unit)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatINR(item.unitCostPaise)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatINR(item.totalTaxPaise)}</td>
-                      <td className="px-3 py-2 text-right font-semibold tabular-nums">{formatINR(item.lineTotalPaise)}</td>
+                      <td className="px-3 py-2 font-medium text-olive-ink">{item.productName}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {formatQty(item.qtyMilli, item.unit)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {formatINR(item.unitCostPaise)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {formatINR(item.totalTaxPaise)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                        {formatINR(item.lineTotalPaise)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <div className="flex justify-between rounded-lg bg-slate-50 p-3 text-sm font-semibold">
+            <div className="flex justify-between rounded-[10px] border border-olive-border bg-olive-pale/60 p-3 text-sm font-semibold">
               <span>Grand Total: {formatINR(viewPurchase.grandTotalPaise)}</span>
               <span>Paid: {formatINR(viewPurchase.paidPaise)}</span>
-              <span className="text-rose-700">Balance: {formatINR(viewPurchase.balancePaise)}</span>
+              <span className="text-olive-error">Balance: {formatINR(viewPurchase.balancePaise)}</span>
             </div>
           </div>
         )}
@@ -743,8 +779,8 @@ export const PurchasesPage: React.FC = () => {
         open={!!cancelTarget}
         onClose={() => setCancelTarget(null)}
         onConfirm={handleCancelPurchase}
-        title="Cancel Purchase Bill?"
-        message={`Cancelling "${cancelTarget?.purchaseNumber}" reverses all purchased stock quantities. Requires zero active payments linked.`}
+        title="Cancel Purchase?"
+        message={`Cancelling "${cancelTarget?.purchaseNumber}" reverses purchased stock quantities. Requires zero active payments linked.`}
         confirmLabel="Cancel Purchase"
         requireReason
         reasonLabel="Cancellation Reason"

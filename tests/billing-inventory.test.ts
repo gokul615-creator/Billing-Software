@@ -10,10 +10,12 @@ import { inventoryService } from '../electron/services/inventory.service';
 import { invoiceService } from '../electron/services/invoice.service';
 import { productService } from '../electron/services/product.service';
 import { purchaseService } from '../electron/services/purchase.service';
+import { buildGstInvoiceHtml } from '../electron/services/pdf.service';
+import { settingsService } from '../electron/services/settings.service';
 import { supplierService } from '../electron/services/supplier.service';
 
 describe('Phase 3: Billing, Purchases & Inventory Integration', () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vyapardesk-p3-'));
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'garuda-packs-p3-'));
   const dbPath = path.join(tempDir, 'test.db');
 
   let productId = 0;
@@ -229,5 +231,29 @@ describe('Phase 3: Billing, Purchases & Inventory Integration', () => {
 
     const movements = await inventoryService.listMovements({ productId });
     expect(movements.length).toBe(6);
+
+    // Verify GARUDA PACKS invoice HTML generation (both A4_GST & A4_COMPACT)
+    const settings = await settingsService.get();
+    const htmlStandard = buildGstInvoiceHtml(inv1, settings);
+    expect(htmlStandard).toContain('GARUDA PACKS');
+    expect(htmlStandard).toContain('#556B2F');
+    expect(htmlStandard).toContain(inv1.invoiceNumber);
+
+    const htmlCompact = buildGstInvoiceHtml(inv1, {
+      ...settings,
+      defaultInvoiceFormat: 'A4_COMPACT',
+    });
+    expect(htmlCompact).toContain('GARUDA PACKS');
+
+    // Verify allowNegativeStock setting permits negative stock only when enabled
+    await settingsService.update({ ...settings, allowNegativeStock: true });
+    await inventoryService.adjustStock({
+      productId,
+      direction: 'OUT',
+      qtyMilli: 10000,
+      reason: 'Authorized negative stock test',
+    });
+    expect((await productService.getById(productId)).stockMilli).toBe(-4000);
+    await settingsService.update({ ...settings, allowNegativeStock: false });
   });
 });

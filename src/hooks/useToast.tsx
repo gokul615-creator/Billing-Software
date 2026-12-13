@@ -54,25 +54,25 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`pointer-events-auto flex items-start gap-3 rounded-xl border bg-white p-3.5 shadow-lg transition-all ${
+            className={`pointer-events-auto flex items-start gap-3 rounded-[10px] border bg-white p-3.5 shadow-lg transition-all ${
               t.type === 'error'
-                ? 'border-rose-200'
+                ? 'border-[#EFC6C2]'
                 : t.type === 'success'
-                  ? 'border-emerald-200'
-                  : 'border-slate-200'
+                  ? 'border-[#C6DEC0]'
+                  : 'border-olive-border'
             }`}
           >
-            {t.type === 'success' && <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />}
-            {t.type === 'error' && <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />}
-            {t.type === 'info' && <Info className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />}
+            {t.type === 'success' && <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-olive-success" />}
+            {t.type === 'error' && <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-olive-error" />}
+            {t.type === 'info' && <Info className="mt-0.5 h-4 w-4 shrink-0 text-olive-primary" />}
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-slate-900">{t.title}</p>
-              {t.message && <p className="mt-0.5 text-xs text-slate-600">{t.message}</p>}
+              <p className="text-xs font-semibold text-olive-ink">{t.title}</p>
+              {t.message && <p className="mt-0.5 text-xs text-olive-muted">{t.message}</p>}
             </div>
             <button
               type="button"
               onClick={() => dismiss(t.id)}
-              className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              className="rounded p-0.5 text-olive-muted hover:bg-olive-pale hover:text-olive-dark"
             >
               <X className="h-3.5 w-3.5" />
             </button>

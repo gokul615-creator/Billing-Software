@@ -5,6 +5,18 @@ const api: ElectronApi = {
   app: {
     getInfo: () => ipcRenderer.invoke('app:getInfo'),
   },
+  auth: {
+    getStatus: () => ipcRenderer.invoke('auth:getStatus'),
+    setupInitialAdmin: (payload) => ipcRenderer.invoke('auth:setupInitialAdmin', payload),
+    login: (payload) => ipcRenderer.invoke('auth:login', payload),
+    logout: () => ipcRenderer.invoke('auth:logout'),
+  },
+  employees: {
+    list: () => ipcRenderer.invoke('employees:list'),
+    create: (payload) => ipcRenderer.invoke('employees:create', payload),
+    update: (payload) => ipcRenderer.invoke('employees:update', payload),
+    resetPassword: (payload) => ipcRenderer.invoke('employees:resetPassword', payload),
+  },
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
     update: (payload) => ipcRenderer.invoke('settings:update', payload),
@@ -13,6 +25,7 @@ const api: ElectronApi = {
     list: () => ipcRenderer.invoke('categories:list'),
     create: (payload) => ipcRenderer.invoke('categories:create', payload),
     update: (payload) => ipcRenderer.invoke('categories:update', payload),
+    delete: (id) => ipcRenderer.invoke('categories:delete', id),
   },
   products: {
     list: (filter) => ipcRenderer.invoke('products:list', filter),
@@ -20,6 +33,7 @@ const api: ElectronApi = {
     create: (payload) => ipcRenderer.invoke('products:create', payload),
     update: (payload) => ipcRenderer.invoke('products:update', payload),
     toggleActive: (id, isActive) => ipcRenderer.invoke('products:toggleActive', { id, isActive }),
+    delete: (id) => ipcRenderer.invoke('products:delete', id),
   },
   inventory: {
     adjustStock: (payload) => ipcRenderer.invoke('inventory:adjustStock', payload),
@@ -31,13 +45,7 @@ const api: ElectronApi = {
     create: (payload) => ipcRenderer.invoke('customers:create', payload),
     update: (payload) => ipcRenderer.invoke('customers:update', payload),
     toggleActive: (id, isActive) => ipcRenderer.invoke('customers:toggleActive', { id, isActive }),
-  },
-  suppliers: {
-    list: (search) => ipcRenderer.invoke('suppliers:list', search),
-    getById: (id) => ipcRenderer.invoke('suppliers:getById', id),
-    create: (payload) => ipcRenderer.invoke('suppliers:create', payload),
-    update: (payload) => ipcRenderer.invoke('suppliers:update', payload),
-    toggleActive: (id, isActive) => ipcRenderer.invoke('suppliers:toggleActive', { id, isActive }),
+    delete: (id) => ipcRenderer.invoke('customers:delete', id),
   },
   invoices: {
     list: (filter) => ipcRenderer.invoke('invoices:list', filter),
@@ -60,11 +68,6 @@ const api: ElectronApi = {
     create: (payload) => ipcRenderer.invoke('payments:create', payload),
     voidPayment: (payload) => ipcRenderer.invoke('payments:voidPayment', payload),
   },
-  expenses: {
-    list: (filter) => ipcRenderer.invoke('expenses:list', filter),
-    create: (payload) => ipcRenderer.invoke('expenses:create', payload),
-    voidExpense: (payload) => ipcRenderer.invoke('expenses:voidExpense', payload),
-  },
   dashboard: {
     getSummary: () => ipcRenderer.invoke('dashboard:getSummary'),
   },
@@ -73,7 +76,6 @@ const api: ElectronApi = {
     purchases: (range) => ipcRenderer.invoke('reports:purchases', range),
     stock: () => ipcRenderer.invoke('reports:stock'),
     gst: (range) => ipcRenderer.invoke('reports:gst', range),
-    profitLoss: (range) => ipcRenderer.invoke('reports:profitLoss', range),
     exportCsv: (payload) => ipcRenderer.invoke('reports:exportCsv', payload),
     exportPdf: (payload) => ipcRenderer.invoke('reports:exportPdf', payload),
   },

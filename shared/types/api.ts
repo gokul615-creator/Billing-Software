@@ -1,6 +1,34 @@
+import type { Permission, UserRole } from '../constants/permissions';
+
 export type ApiResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: { code: string; message: string; details?: unknown } };
+
+export interface AuthUserDTO {
+  id: number;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  isActive: boolean;
+  permissions: Permission[];
+  lastLoginAt: string | null;
+}
+
+export interface AuthStatusDTO {
+  needsInitialSetup: boolean;
+  user: AuthUserDTO | null;
+}
+
+export interface EmployeeDTO {
+  id: number;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  isActive: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface BusinessSettingsDTO {
   id: number;
@@ -17,6 +45,7 @@ export interface BusinessSettingsDTO {
   phone: string;
   email: string;
   website: string;
+  logoDataUrl: string;
   bankName: string;
   bankAccountNumber: string;
   bankIfsc: string;
@@ -31,9 +60,11 @@ export interface BusinessSettingsDTO {
   expensePrefix: string;
   nextExpenseNumber: number;
   financialYearStartMonth: number;
+  defaultInvoiceFormat: 'A4_GST' | 'A4_COMPACT';
   defaultTerms: string;
   invoiceFooterNote: string;
   enableRoundOff: boolean;
+  allowNegativeStock: boolean;
   autoBackupOnExit: boolean;
   backupRetentionCount: number;
   updatedAt: string;
@@ -66,6 +97,8 @@ export interface ProductDTO {
   stockMilli: number;
   minStockMilli: number;
   isActive: boolean;
+  createdByName?: string;
+  updatedByName?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -108,6 +141,8 @@ export interface CustomerDTO {
   totalPaidPaise: number;
   outstandingPaise: number;
   invoiceCount: number;
+  createdByName?: string;
+  updatedByName?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -192,6 +227,8 @@ export interface SalesInvoiceDTO {
   cancellationReason: string | null;
   cancelledAt: string | null;
   items: SalesInvoiceItemDTO[];
+  createdByName?: string;
+  updatedByName?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -245,6 +282,8 @@ export interface PurchaseDTO {
   cancellationReason: string | null;
   cancelledAt: string | null;
   items: PurchaseItemDTO[];
+  createdByName?: string;
+  updatedByName?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -280,46 +319,13 @@ export interface PaymentDTO {
   createdAt: string;
 }
 
-export interface ExpenseDTO {
-  id: number;
-  expenseNumber: string;
-  expenseDate: string;
-  category: string;
-  title: string;
-  vendorName: string;
-  amountPaise: number;
-  gstPaise: number;
-  totalPaise: number;
-  paymentMode: string;
-  referenceNo: string;
-  notes: string;
-  status: 'ACTIVE' | 'VOIDED';
-  voidReason: string | null;
-  createdAt: string;
-}
-
 export interface DashboardSummaryDTO {
-  totalSalesPaise: number;
-  totalPurchasesPaise: number;
-  totalCollectedPaise: number;
-  totalExpensesPaise: number;
-  customerOutstandingPaise: number;
-  supplierOutstandingPaise: number;
+  todaySalesPaise: number;
   totalProducts: number;
   lowStockCount: number;
-  inventoryValuePaise: number;
-  todaySalesPaise: number;
-  weekSalesPaise: number;
-  monthSalesPaise: number;
+  customerOutstandingPaise: number;
   lowStockProducts: ProductDTO[];
   recentInvoices: SalesInvoiceDTO[];
-  recentPurchases: PurchaseDTO[];
-  salesTrend: Array<{
-    label: string;
-    salesPaise: number;
-    purchasesPaise: number;
-    expensesPaise: number;
-  }>;
 }
 
 export interface SalesReportDTO {
@@ -430,19 +436,6 @@ export interface GstReportDTO {
   }>;
 }
 
-export interface ProfitLossReportDTO {
-  revenueExclTaxPaise: number;
-  cogsPaise: number;
-  grossProfitPaise: number;
-  grossMarginPct: number;
-  operatingExpensesPaise: number;
-  netProfitPaise: number;
-  netMarginPct: number;
-  cashReceivedPaise: number;
-  cashPaidSuppliersPaise: number;
-  expensesByCategory: Array<{ category: string; totalPaise: number }>;
-}
-
 export interface BackupLogDTO {
   id: number;
   fileName: string;
@@ -467,6 +460,18 @@ export interface ElectronApi {
   app: {
     getInfo: () => Promise<ApiResult<AppInfoDTO>>;
   };
+  auth: {
+    getStatus: () => Promise<ApiResult<AuthStatusDTO>>;
+    setupInitialAdmin: (payload: unknown) => Promise<ApiResult<AuthUserDTO>>;
+    login: (payload: unknown) => Promise<ApiResult<AuthUserDTO>>;
+    logout: () => Promise<ApiResult<{ loggedOut: boolean }>>;
+  };
+  employees: {
+    list: () => Promise<ApiResult<EmployeeDTO[]>>;
+    create: (payload: unknown) => Promise<ApiResult<EmployeeDTO>>;
+    update: (payload: unknown) => Promise<ApiResult<EmployeeDTO>>;
+    resetPassword: (payload: unknown) => Promise<ApiResult<{ reset: boolean }>>;
+  };
   settings: {
     get: () => Promise<ApiResult<BusinessSettingsDTO>>;
     update: (payload: unknown) => Promise<ApiResult<BusinessSettingsDTO>>;
@@ -475,6 +480,7 @@ export interface ElectronApi {
     list: () => Promise<ApiResult<CategoryDTO[]>>;
     create: (payload: unknown) => Promise<ApiResult<CategoryDTO>>;
     update: (payload: unknown) => Promise<ApiResult<CategoryDTO>>;
+    delete: (id: number) => Promise<ApiResult<{ deleted: boolean }>>;
   };
   products: {
     list: (filter?: unknown) => Promise<ApiResult<ProductDTO[]>>;
@@ -482,6 +488,7 @@ export interface ElectronApi {
     create: (payload: unknown) => Promise<ApiResult<ProductDTO>>;
     update: (payload: unknown) => Promise<ApiResult<ProductDTO>>;
     toggleActive: (id: number, isActive: boolean) => Promise<ApiResult<ProductDTO>>;
+    delete: (id: number) => Promise<ApiResult<{ deleted: boolean }>>;
   };
   inventory: {
     adjustStock: (payload: unknown) => Promise<ApiResult<ProductDTO>>;
@@ -493,13 +500,7 @@ export interface ElectronApi {
     create: (payload: unknown) => Promise<ApiResult<CustomerDTO>>;
     update: (payload: unknown) => Promise<ApiResult<CustomerDTO>>;
     toggleActive: (id: number, isActive: boolean) => Promise<ApiResult<CustomerDTO>>;
-  };
-  suppliers: {
-    list: (search?: string) => Promise<ApiResult<SupplierDTO[]>>;
-    getById: (id: number) => Promise<ApiResult<SupplierDTO>>;
-    create: (payload: unknown) => Promise<ApiResult<SupplierDTO>>;
-    update: (payload: unknown) => Promise<ApiResult<SupplierDTO>>;
-    toggleActive: (id: number, isActive: boolean) => Promise<ApiResult<SupplierDTO>>;
+    delete: (id: number) => Promise<ApiResult<{ deleted: boolean }>>;
   };
   invoices: {
     list: (filter?: unknown) => Promise<ApiResult<SalesInvoiceDTO[]>>;
@@ -522,11 +523,6 @@ export interface ElectronApi {
     create: (payload: unknown) => Promise<ApiResult<PaymentDTO>>;
     voidPayment: (payload: unknown) => Promise<ApiResult<PaymentDTO>>;
   };
-  expenses: {
-    list: (filter?: unknown) => Promise<ApiResult<ExpenseDTO[]>>;
-    create: (payload: unknown) => Promise<ApiResult<ExpenseDTO>>;
-    voidExpense: (payload: unknown) => Promise<ApiResult<ExpenseDTO>>;
-  };
   dashboard: {
     getSummary: () => Promise<ApiResult<DashboardSummaryDTO>>;
   };
@@ -535,7 +531,6 @@ export interface ElectronApi {
     purchases: (range: unknown) => Promise<ApiResult<PurchaseReportDTO>>;
     stock: () => Promise<ApiResult<StockReportDTO>>;
     gst: (range: unknown) => Promise<ApiResult<GstReportDTO>>;
-    profitLoss: (range: unknown) => Promise<ApiResult<ProfitLossReportDTO>>;
     exportCsv: (payload: unknown) => Promise<ApiResult<{ filePath: string | null }>>;
     exportPdf: (payload: unknown) => Promise<ApiResult<{ filePath: string | null }>>;
   };

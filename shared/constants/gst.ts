@@ -55,19 +55,18 @@ export const GST_RATE_SLABS = [
 
 export const PRODUCT_UNITS = [
   'PCS',
+  'PACKET',
   'BOX',
+  'BUNDLE',
   'KG',
   'GM',
-  'LTR',
-  'ML',
-  'MTR',
-  'BAG',
+  'ROLL',
   'DOZEN',
   'PACK',
   'SET',
-  'ROLL',
-  'TIN',
   'CARTON',
+  'LTR',
+  'MTR',
 ] as const;
 
 export const PAYMENT_MODES = [
@@ -79,21 +78,7 @@ export const PAYMENT_MODES = [
   { value: 'OTHER', label: 'Other' },
 ] as const;
 
-export const EXPENSE_CATEGORIES = [
-  { value: 'RENT', label: 'Shop / Warehouse Rent' },
-  { value: 'ELECTRICITY', label: 'Electricity & Utilities' },
-  { value: 'SALARY', label: 'Staff Salaries & Wages' },
-  { value: 'TRANSPORT', label: 'Freight & Transport' },
-  { value: 'PACKAGING', label: 'Packaging & Supplies' },
-  { value: 'MAINTENANCE', label: 'Repairs & Maintenance' },
-  { value: 'MARKETING', label: 'Marketing & Promotion' },
-  { value: 'OFFICE', label: 'Office & Internet' },
-  { value: 'TAXES', label: 'Fees, Licenses & Taxes' },
-  { value: 'OTHER', label: 'Miscellaneous' },
-] as const;
-
 export type PaymentMode = (typeof PAYMENT_MODES)[number]['value'];
-export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number]['value'];
 
 export function getStateNameByCode(code?: string | null): string {
   if (!code) return '';

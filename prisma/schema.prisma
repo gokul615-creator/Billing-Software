@@ -10,9 +10,9 @@ datasource db {
 
 model BusinessSettings {
   id                      Int      @id @default(1)
-  businessName            String   @default("My Wholesale Enterprise")
+  businessName            String   @default("GARUDA PACKS")
   legalName               String   @default("")
-  tagline                 String   @default("")
+  tagline                 String   @default("Disposable Products, Packaging Materials & Baking Supplies")
   gstin                   String   @default("")
   pan                     String   @default("")
   stateName               String   @default("Tamil Nadu")
@@ -23,6 +23,7 @@ model BusinessSettings {
   phone                   String   @default("")
   email                   String   @default("")
   website                 String   @default("")
+  logoDataUrl             String   @default("")
   bankName                String   @default("")
   bankAccountNumber       String   @default("")
   bankIfsc                String   @default("")
@@ -37,9 +38,11 @@ model BusinessSettings {
   expensePrefix           String   @default("EXP")
   nextExpenseNumber       Int      @default(1)
   financialYearStartMonth Int      @default(4)
+  defaultInvoiceFormat    String   @default("A4_GST")
   defaultTerms            String   @default("1. Goods once sold will not be taken back.\n2. Subject to local jurisdiction only.")
   invoiceFooterNote       String   @default("Thank you for your business!")
   enableRoundOff          Boolean  @default(true)
+  allowNegativeStock      Boolean  @default(false)
   autoBackupOnExit        Boolean  @default(false)
   backupRetentionCount    Int      @default(10)
   updatedAt               DateTime @updatedAt
@@ -75,6 +78,10 @@ model Product {
   invoiceItems       SalesInvoiceItem[]
   purchaseItems      PurchaseItem[]
   stockMovements     StockMovement[]
+  createdByUserId    Int?
+  updatedByUserId    Int?
+  createdByName      String             @default("")
+  updatedByName      String             @default("")
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
@@ -100,6 +107,10 @@ model Customer {
   isActive            Boolean        @default(true)
   invoices            SalesInvoice[]
   payments            Payment[]
+  createdByUserId     Int?
+  updatedByUserId     Int?
+  createdByName       String         @default("")
+  updatedByName       String         @default("")
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
 
@@ -166,6 +177,10 @@ model SalesInvoice {
   cancelledAt               DateTime?
   items                     SalesInvoiceItem[]
   paymentAllocations        PaymentAllocation[]
+  createdByUserId           Int?
+  updatedByUserId           Int?
+  createdByName             String              @default("")
+  updatedByName             String              @default("")
   createdAt                 DateTime            @default(now())
   updatedAt                 DateTime            @updatedAt
 
@@ -232,6 +247,10 @@ model Purchase {
   cancelledAt        DateTime?
   items              PurchaseItem[]
   paymentAllocations PaymentAllocation[]
+  createdByUserId    Int?
+  updatedByUserId    Int?
+  createdByName      String              @default("")
+  updatedByName      String              @default("")
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
 
@@ -301,9 +320,11 @@ model Payment {
   status        String              @default("ACTIVE") // ACTIVE | VOIDED
   voidReason    String?
   voidedAt      DateTime?
-  allocations   PaymentAllocation[]
-  createdAt     DateTime            @default(now())
-  updatedAt     DateTime            @updatedAt
+  allocations     PaymentAllocation[]
+  createdByUserId Int?
+  createdByName   String              @default("")
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
 
   @@index([paymentDate])
   @@index([customerId])
@@ -356,4 +377,34 @@ model BackupLog {
   type      String   // MANUAL | AUTO | PRE_RESTORE
   notes     String?
   createdAt DateTime @default(now())
+}
+
+model User {
+  id           Int           @id @default(autoincrement())
+  username     String        @unique
+  passwordHash String
+  displayName  String        @default("")
+  role         String        @default("EMPLOYEE") // ADMIN | EMPLOYEE
+  isActive     Boolean       @default(true)
+  lastLoginAt  DateTime?
+  sessions     UserSession[]
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([role])
+  @@index([isActive])
+}
+
+model UserSession {
+  id         Int       @id @default(autoincrement())
+  tokenHash  String    @unique
+  userId     Int
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  lastSeenAt DateTime  @default(now())
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
 }

@@ -6,15 +6,14 @@ import { disconnectDatabase, initDatabaseClient } from '../electron/database/cli
 import { runEmbeddedMigrations } from '../electron/database/migrator';
 import { ensureDefaultSeedData } from '../electron/database/seed';
 import { customerService } from '../electron/services/customer.service';
-import { expenseService } from '../electron/services/expense.service';
 import { invoiceService } from '../electron/services/invoice.service';
 import { paymentService } from '../electron/services/payment.service';
 import { productService } from '../electron/services/product.service';
 import { purchaseService } from '../electron/services/purchase.service';
 import { supplierService } from '../electron/services/supplier.service';
 
-describe('Phase 4: Payments, Partial Settlements, Voiding & Expenses', () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vyapardesk-p4-'));
+describe('GARUDA PACKS: Payments, Partial Settlements, Duplicate Guard & Voiding', () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'garuda-packs-p4-'));
   const dbPath = path.join(tempDir, 'test.db');
 
   let customerId = 0;
@@ -28,18 +27,18 @@ describe('Phase 4: Payments, Partial Settlements, Voiding & Expenses', () => {
     await ensureDefaultSeedData(prisma);
 
     const prod = await productService.create({
-      name: 'Basmati Rice 25kg',
-      sku: 'RICE-25',
+      name: 'Paper Napkins 100s',
+      sku: 'GP-NAP-100',
       barcode: '',
-      hsnCode: '1006',
+      hsnCode: '4818',
       description: '',
       categoryId: null,
-      unit: 'BAG',
-      purchasePricePaise: 200000,
-      sellingPricePaise: 240000,
+      unit: 'PACKET',
+      purchasePricePaise: 20000,
+      sellingPricePaise: 24000,
       mrpPaise: null,
       gstBps: 500,
-      stockMilli: 20000,
+      stockMilli: 200000,
       minStockMilli: 5000,
     });
 
@@ -49,8 +48,8 @@ describe('Phase 4: Payments, Partial Settlements, Voiding & Expenses', () => {
       phone: '',
       email: '',
       gstin: '',
-      address: '',
-      city: 'Chennai',
+      address: 'Chennai',
+      city: '',
       stateName: 'Tamil Nadu',
       stateCode: '33',
       pincode: '',
@@ -61,15 +60,15 @@ describe('Phase 4: Payments, Partial Settlements, Voiding & Expenses', () => {
     customerId = cust.id;
 
     const supp = await supplierService.create({
-      name: 'Punjab Grain Mills',
+      name: 'Coimbatore Paper Mills',
       contactPerson: '',
       phone: '',
       email: '',
       gstin: '',
-      address: '',
-      city: 'Amritsar',
-      stateName: 'Punjab',
-      stateCode: '03',
+      address: 'Coimbatore',
+      city: '',
+      stateName: 'Tamil Nadu',
+      stateCode: '33',
       pincode: '',
       openingBalancePaise: 0,
       notes: '',
@@ -87,19 +86,19 @@ describe('Phase 4: Payments, Partial Settlements, Voiding & Expenses', () => {
       items: [
         {
           productId: prod.id,
-          qtyMilli: 5000,
-          unitPricePaise: 240000,
+          qtyMilli: 50000,
+          unitPricePaise: 24000,
           discountBps: 0,
           discountPaise: 0,
           gstBps: 500,
         },
       ],
     });
-    invoiceId = inv.id; // Total = ₹12,600 (1260000 paise)
+    invoiceId = inv.id; // ₹12,600
 
     const pur = await purchaseService.save({
       supplierId,
-      supplierInvoiceNo: 'PGM-55',
+      supplierInvoiceNo: 'CPM-55',
       purchaseDate: '2026-12-01',
       dueDate: null,
       finalize: true,
@@ -108,14 +107,14 @@ describe('Phase 4: Payments, Partial Settlements, Voiding & Expenses', () => {
       items: [
         {
           productId: prod.id,
-          qtyMilli: 10000,
-          unitCostPaise: 200000,
+          qtyMilli: 100000,
+          unitCostPaise: 20000,
           discountPaise: 0,
           gstBps: 500,
         },
       ],
     });
-    purchaseId = pur.id; // Total = ₹21,000 (2100000 paise)
+    purchaseId = pur.id; // ₹21,000
   });
 
   afterAll(async () => {
@@ -127,7 +126,7 @@ describe('Phase 4: Payments, Partial Settlements, Voiding & Expenses', () => {
     }
   });
 
-  it('tracks partial and full customer payments, voids cleanly, and blocks cancelling paid invoices', async () => {
+  it('tracks partial and full customer payments, blocks duplicates, voids cleanly, and blocks cancelling paid invoices', async () => {
     // Partial ₹5,000
     const p1 = await paymentService.create({
       partyType: 'CUSTOMER',
@@ -140,6 +139,20 @@ describe('Phase 4: Payments, Partial Settlements, Voiding & Expenses', () => {
       allocations: [{ invoiceId, allocatedPaise: 500000 }],
     });
     expect(p1.status).toBe('ACTIVE');
+
+    // Duplicate reference guard
+    await expect(
+      paymentService.create({
+        partyType: 'CUSTOMER',
+        customerId,
+        paymentDate: '2026-12-01',
+        amountPaise: 500000,
+        paymentMode: 'UPI',
+        referenceNo: 'UPI-111',
+        notes: 'Accidental duplicate',
+        allocations: [{ invoiceId, allocatedPaise: 500000 }],
+      }),
+    ).rejects.toThrow(/already exists/);
 
     let inv = await invoiceService.getById(invoiceId);
     expect(inv.paidPaise).toBe(500000);
@@ -176,7 +189,7 @@ describe('Phase 4: Payments, Partial Settlements, Voiding & Expenses', () => {
     expect(inv.balancePaise).toBe(0);
   });
 
-  it('records supplier payments and operating expenses with voiding', async () => {
+  it('records supplier payments cleanly', async () => {
     await paymentService.create({
       partyType: 'SUPPLIER',
       supplierId,
@@ -191,22 +204,5 @@ describe('Phase 4: Payments, Partial Settlements, Voiding & Expenses', () => {
     const pur = await purchaseService.getById(purchaseId);
     expect(pur.paymentStatus).toBe('PARTIAL');
     expect(pur.balancePaise).toBe(1100000);
-
-    const exp = await expenseService.create({
-      expenseDate: '2026-12-01',
-      category: 'TRANSPORT',
-      title: 'Freight charges',
-      vendorName: 'KPN Logistics',
-      amountPaise: 150000,
-      gstPaise: 7500,
-      paymentMode: 'CASH',
-      referenceNo: '',
-      notes: '',
-    });
-    expect(exp.totalPaise).toBe(157500);
-    expect(exp.status).toBe('ACTIVE');
-
-    const voidExp = await expenseService.voidExpense({ id: exp.id, reason: 'Duplicate entry' });
-    expect(voidExp.status).toBe('VOIDED');
   });
 });

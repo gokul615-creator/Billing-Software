@@ -1,8 +1,8 @@
 {
   "name": "wholesale-billing-software",
   "version": "1.0.0",
-  "description": "Offline Windows Desktop Wholesale Business Billing, Inventory & GST Management Software",
-  "author": "Wholesale Billing Systems",
+  "description": "GARUDA PACKS — Offline Windows Desktop Wholesale Billing & Stock Management Software",
+  "author": "GARUDA PACKS",
   "license": "MIT",
   "main": "dist-electron/electron/main.js",
   "scripts": {

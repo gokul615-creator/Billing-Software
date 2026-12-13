@@ -15,7 +15,10 @@ export const inventoryService = {
     const db = getDb();
 
     const updated = await db.$transaction(async (tx) => {
-      const product = await tx.product.findUnique({ where: { id: input.productId } });
+      const [product, settings] = await Promise.all([
+        tx.product.findUnique({ where: { id: input.productId } }),
+        tx.businessSettings.findUnique({ where: { id: 1 } }),
+      ]);
       if (!product) {
         throw new AppServiceError('NOT_FOUND', 'Product not found');
       }
@@ -23,7 +26,7 @@ export const inventoryService = {
       const delta = input.direction === 'IN' ? input.qtyMilli : -input.qtyMilli;
       const afterMilli = product.stockMilli + delta;
 
-      if (afterMilli < 0) {
+      if (!settings?.allowNegativeStock && afterMilli < 0) {
         throw new AppServiceError(
           'INSUFFICIENT_STOCK',
           `Cannot reduce stock below zero for "${product.name}". Available: ${product.stockMilli / 1000} ${product.unit}`,

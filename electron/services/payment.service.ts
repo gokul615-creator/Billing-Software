@@ -18,7 +18,11 @@ type PaymentWithDetails = Prisma.PaymentGetPayload<{
   };
 }>;
 
-function mapPayment(row: PaymentWithDetails): PaymentDTO {
+function mapPayment(
+  row: PaymentWithDetails,
+  options?: { redactSupplier?: boolean },
+): PaymentDTO {
+  const redactSupplier = options?.redactSupplier ?? false;
   return {
     id: row.id,
     receiptNumber: row.receiptNumber,
@@ -26,8 +30,8 @@ function mapPayment(row: PaymentWithDetails): PaymentDTO {
     direction: row.direction as PaymentDTO['direction'],
     customerId: row.customerId,
     customerName: row.customer?.name ?? null,
-    supplierId: row.supplierId,
-    supplierName: row.supplier?.name ?? null,
+    supplierId: redactSupplier ? null : row.supplierId,
+    supplierName: redactSupplier ? null : (row.supplier?.name ?? null),
     paymentDate: row.paymentDate.toISOString(),
     amountPaise: toPaiseNumber(row.amountPaise),
     paymentMode: row.paymentMode,
@@ -50,24 +54,31 @@ function mapPayment(row: PaymentWithDetails): PaymentDTO {
 }
 
 export const paymentService = {
-  async list(filter?: {
-    partyType?: 'CUSTOMER' | 'SUPPLIER';
-    customerId?: number;
-    supplierId?: number;
-    status?: 'ACTIVE' | 'VOIDED';
-    paymentMode?: string;
-    fromDate?: string;
-    toDate?: string;
-    search?: string;
-  }): Promise<PaymentDTO[]> {
+  async list(
+    filter?: {
+      partyType?: 'CUSTOMER' | 'SUPPLIER';
+      customerId?: number;
+      supplierId?: number;
+      status?: 'ACTIVE' | 'VOIDED';
+      paymentMode?: string;
+      fromDate?: string;
+      toDate?: string;
+      search?: string;
+    },
+    options?: { redactSupplier?: boolean; customerOnly?: boolean },
+  ): Promise<PaymentDTO[]> {
     const db = getDb();
     const search = filter?.search?.trim();
+    const redactSupplier = options?.redactSupplier ?? false;
+    const customerOnly = options?.customerOnly ?? false;
+
+    const effectivePartyType = customerOnly ? 'CUSTOMER' : filter?.partyType;
 
     const rows = await db.payment.findMany({
       where: {
-        ...(filter?.partyType ? { partyType: filter.partyType } : {}),
+        ...(effectivePartyType ? { partyType: effectivePartyType } : {}),
         ...(filter?.customerId ? { customerId: filter.customerId } : {}),
-        ...(filter?.supplierId ? { supplierId: filter.supplierId } : {}),
+        ...(!customerOnly && filter?.supplierId ? { supplierId: filter.supplierId } : {}),
         ...(filter?.status ? { status: filter.status } : {}),
         ...(filter?.paymentMode ? { paymentMode: filter.paymentMode } : {}),
         ...(filter?.fromDate || filter?.toDate
@@ -84,7 +95,7 @@ export const paymentService = {
                 { receiptNumber: { contains: search } },
                 { referenceNo: { contains: search } },
                 { customer: { name: { contains: search } } },
-                { supplier: { name: { contains: search } } },
+                ...(!redactSupplier && !customerOnly ? [{ supplier: { name: { contains: search } } }] : []),
               ],
             }
           : {}),
@@ -102,24 +113,34 @@ export const paymentService = {
       orderBy: [{ paymentDate: 'desc' }, { id: 'desc' }],
     });
 
-    return rows.map(mapPayment);
+    return rows.map((row) => mapPayment(row, { redactSupplier }));
   },
 
-  async create(input: {
-    partyType: 'CUSTOMER' | 'SUPPLIER';
-    customerId?: number;
-    supplierId?: number;
-    paymentDate: string;
-    amountPaise: number;
-    paymentMode: string;
-    referenceNo: string;
-    notes: string;
-    allocations: Array<{
-      invoiceId?: number;
-      purchaseId?: number;
-      allocatedPaise: number;
-    }>;
-  }): Promise<PaymentDTO> {
+  async create(
+    input: {
+      partyType: 'CUSTOMER' | 'SUPPLIER';
+      customerId?: number;
+      supplierId?: number;
+      paymentDate: string;
+      amountPaise: number;
+      paymentMode: string;
+      referenceNo: string;
+      notes: string;
+      allocations: Array<{
+        invoiceId?: number;
+        purchaseId?: number;
+        allocatedPaise: number;
+      }>;
+    },
+    actor?: { id: number; name: string },
+    options?: { disallowSupplier?: boolean; redactSupplier?: boolean },
+  ): Promise<PaymentDTO> {
+    if (options?.disallowSupplier && input.partyType === 'SUPPLIER') {
+      throw new AppServiceError(
+        'FORBIDDEN',
+        'Supplier payments are disabled because supplier information is private.',
+      );
+    }
     const db = getDb();
     const paymentDate = new Date(input.paymentDate);
 
@@ -144,6 +165,30 @@ export const paymentService = {
         }
         const supplier = await tx.supplier.findUnique({ where: { id: input.supplierId } });
         if (!supplier) throw new AppServiceError('NOT_FOUND', 'Supplier not found');
+      }
+
+      // Guard against accidental duplicate payment entries with the same reference number
+      const refTrimmed = input.referenceNo.trim();
+      if (refTrimmed.length > 0) {
+        const duplicate = await tx.payment.findFirst({
+          where: {
+            status: 'ACTIVE',
+            partyType: input.partyType,
+            ...(input.partyType === 'CUSTOMER'
+              ? { customerId: input.customerId }
+              : { supplierId: input.supplierId }),
+            paymentDate,
+            paymentMode: input.paymentMode,
+            amountPaise: BigInt(input.amountPaise),
+            referenceNo: refTrimmed,
+          },
+        });
+        if (duplicate) {
+          throw new AppServiceError(
+            'DUPLICATE_PAYMENT',
+            `A payment (${duplicate.receiptNumber}) with reference "${refTrimmed}" and the same amount already exists.`,
+          );
+        }
       }
 
       // Apply allocations atomically
@@ -252,6 +297,8 @@ export const paymentService = {
           paymentMode: input.paymentMode,
           referenceNo: input.referenceNo,
           notes: input.notes,
+          createdByUserId: actor?.id ?? null,
+          createdByName: actor?.name ?? '',
           allocations: {
             create: allocationRows,
           },
@@ -269,10 +316,13 @@ export const paymentService = {
       });
     });
 
-    return mapPayment(created);
+    return mapPayment(created, { redactSupplier: options?.redactSupplier });
   },
 
-  async voidPayment(input: { id: number; reason: string }): Promise<PaymentDTO> {
+  async voidPayment(
+    input: { id: number; reason: string },
+    options?: { redactSupplier?: boolean },
+  ): Promise<PaymentDTO> {
     const db = getDb();
 
     const voided = await db.$transaction(async (tx) => {
@@ -337,6 +387,6 @@ export const paymentService = {
       });
     });
 
-    return mapPayment(voided);
+    return mapPayment(voided, { redactSupplier: options?.redactSupplier });
   },
 };

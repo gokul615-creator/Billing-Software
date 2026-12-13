@@ -4,6 +4,7 @@ import { disconnectDatabase, getDb, initDatabaseClient } from './database/client
 import { runEmbeddedMigrations } from './database/migrator';
 import { ensureDefaultSeedData } from './database/seed';
 import { registerAllIpcHandlers } from './ipc';
+import { authService } from './security/auth.service';
 import { backupService } from './services/backup.service';
 import { initLogger, logger } from './utils/logger';
 import { getAppPaths } from './utils/paths';
@@ -33,7 +34,7 @@ async function createWindow(): Promise<void> {
     height: 880,
     minWidth: 1120,
     minHeight: 720,
-    title: 'VyaparDesk — Wholesale Business Billing & Management',
+    title: 'GARUDA PACKS — Wholesale Billing & Stock Management',
     backgroundColor: '#f8fafc',
     show: false,
     autoHideMenuBar: true,
@@ -79,7 +80,7 @@ if (!gotLock) {
     try {
       const paths = getAppPaths();
       initLogger(paths.logsDir);
-      logger.info('Starting VyaparDesk Desktop Application', {
+      logger.info('Starting GARUDA PACKS Desktop Application', {
         version: app.getVersion(),
         isPackaged: app.isPackaged,
         userData: paths.userData,
@@ -90,6 +91,7 @@ if (!gotLock) {
       const prisma = await initDatabaseClient(paths.dbPath);
       await runEmbeddedMigrations(prisma, paths.migrationsDir);
       await ensureDefaultSeedData(prisma);
+      authService.configureSessionStorage(paths.userData);
 
       registerAllIpcHandlers();
       await createWindow();

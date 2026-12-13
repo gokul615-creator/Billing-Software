@@ -205,4 +205,27 @@ export const supplierService = {
     await db.supplier.update({ where: { id }, data: { isActive } });
     return this.getById(id);
   },
+
+  async delete(id: number): Promise<{ deleted: boolean }> {
+    const db = getDb();
+    const existing = await db.supplier.findUnique({ where: { id } });
+    if (!existing) {
+      throw new AppServiceError('NOT_FOUND', 'Supplier not found');
+    }
+
+    const [purchaseCount, paymentCount] = await Promise.all([
+      db.purchase.count({ where: { supplierId: id } }),
+      db.payment.count({ where: { supplierId: id } }),
+    ]);
+
+    if (purchaseCount > 0 || paymentCount > 0) {
+      throw new AppServiceError(
+        'HAS_TRANSACTIONS',
+        'This supplier has existing purchases or payments and cannot be deleted. Deactivate instead.',
+      );
+    }
+
+    await db.supplier.delete({ where: { id } });
+    return { deleted: true };
+  },
 };

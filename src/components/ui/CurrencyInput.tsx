@@ -34,13 +34,13 @@ export const CurrencyInput: React.FC<CurrencyInputProps> = ({
   return (
     <div className="space-y-1">
       {label && (
-        <label className="block text-xs font-medium text-slate-700">
+        <label className="block text-xs font-medium text-olive-ink">
           {label}
-          {required && <span className="ml-0.5 text-rose-500">*</span>}
+          {required && <span className="ml-0.5 text-olive-error">*</span>}
         </label>
       )}
       <div className="relative">
-        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">
+        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-olive-muted">
           ₹
         </span>
         <input
@@ -63,14 +63,14 @@ export const CurrencyInput: React.FC<CurrencyInputProps> = ({
               onChangePaise(rupeesToPaise(raw));
             }
           }}
-          className={`w-full rounded-lg border bg-white py-2 pl-7 pr-3 text-right text-sm tabular-nums text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-offset-0 disabled:bg-slate-100 disabled:text-slate-500 ${
+          className={`w-full rounded-[8px] border bg-white py-2 pl-7 pr-3 text-right text-sm tabular-nums text-olive-ink placeholder:text-olive-muted/70 focus:outline-none focus:ring-2 focus:ring-offset-0 disabled:bg-olive-pale disabled:text-olive-muted ${
             error
-              ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-200'
-              : 'border-slate-300 focus:border-brand-500 focus:ring-brand-100'
+              ? 'border-olive-error focus:border-olive-error focus:ring-olive-error/20'
+              : 'border-olive-border focus:border-olive-primary focus:ring-olive-light'
           } ${className}`}
         />
       </div>
-      {error && <p className="text-xs text-rose-600">{error}</p>}
+      {error && <p className="text-xs text-olive-error">{error}</p>}
     </div>
   );
 };

@@ -71,4 +71,22 @@ export const categoryService = {
       updatedAt: row.updatedAt.toISOString(),
     };
   },
+
+  async delete(id: number): Promise<{ deleted: boolean }> {
+    const db = getDb();
+    const existing = await db.category.findUnique({ where: { id } });
+    if (!existing) {
+      throw new AppServiceError('NOT_FOUND', 'Category not found');
+    }
+
+    await db.$transaction(async (tx) => {
+      await tx.product.updateMany({
+        where: { categoryId: id },
+        data: { categoryId: null },
+      });
+      await tx.category.delete({ where: { id } });
+    });
+
+    return { deleted: true };
+  },
 };

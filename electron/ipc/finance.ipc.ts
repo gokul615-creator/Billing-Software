@@ -1,35 +1,23 @@
 import {
-  expenseCreateSchema,
-  expenseListFilterSchema,
-  expenseVoidSchema,
   paymentCreateSchema,
   paymentListFilterSchema,
   paymentVoidSchema,
 } from '../../shared/schemas';
-import { expenseService } from '../services/expense.service';
 import { paymentService } from '../services/payment.service';
-import { registerValidatedIpc } from './utils';
+import { registerProtectedIpc } from './utils';
 
 export function registerFinanceIpcHandlers(): void {
-  // Payments
-  registerValidatedIpc('payments:list', paymentListFilterSchema, (filter) =>
-    paymentService.list(filter),
+  registerProtectedIpc('payments:list', 'payments.view', paymentListFilterSchema, (filter) =>
+    paymentService.list(filter, { redactSupplier: true, customerOnly: true }),
   );
-  registerValidatedIpc('payments:create', paymentCreateSchema, (input) =>
-    paymentService.create(input),
+  registerProtectedIpc('payments:create', 'payments.create', paymentCreateSchema, (input, user) =>
+    paymentService.create(
+      input,
+      { id: user.id, name: user.displayName },
+      { disallowSupplier: true, redactSupplier: true },
+    ),
   );
-  registerValidatedIpc('payments:voidPayment', paymentVoidSchema, (input) =>
-    paymentService.voidPayment(input),
-  );
-
-  // Expenses
-  registerValidatedIpc('expenses:list', expenseListFilterSchema, (filter) =>
-    expenseService.list(filter),
-  );
-  registerValidatedIpc('expenses:create', expenseCreateSchema, (input) =>
-    expenseService.create(input),
-  );
-  registerValidatedIpc('expenses:voidExpense', expenseVoidSchema, (input) =>
-    expenseService.voidExpense(input),
+  registerProtectedIpc('payments:voidPayment', 'payments.void', paymentVoidSchema, (input) =>
+    paymentService.voidPayment(input, { redactSupplier: true }),
   );
 }

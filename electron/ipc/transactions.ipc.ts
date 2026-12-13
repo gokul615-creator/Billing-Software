@@ -13,7 +13,7 @@ import { inventoryService } from '../services/inventory.service';
 import { invoiceService } from '../services/invoice.service';
 import { pdfService } from '../services/pdf.service';
 import { purchaseService } from '../services/purchase.service';
-import { registerValidatedIpc } from './utils';
+import { registerProtectedIpc } from './utils';
 
 const movementFilterSchema = z
   .object({
@@ -24,36 +24,66 @@ const movementFilterSchema = z
 
 export function registerTransactionIpcHandlers(): void {
   // Inventory
-  registerValidatedIpc('inventory:adjustStock', stockAdjustmentSchema, (input) =>
+  registerProtectedIpc('inventory:adjustStock', 'stock.adjust', stockAdjustmentSchema, (input) =>
     inventoryService.adjustStock(input),
   );
-  registerValidatedIpc('inventory:listMovements', movementFilterSchema, (filter) =>
+  registerProtectedIpc('inventory:listMovements', 'stock.view', movementFilterSchema, (filter) =>
     inventoryService.listMovements(filter),
   );
 
   // Sales Invoices
-  registerValidatedIpc('invoices:list', invoiceListFilterSchema, (filter) =>
+  registerProtectedIpc('invoices:list', 'billing.view', invoiceListFilterSchema, (filter) =>
     invoiceService.list(filter),
   );
-  registerValidatedIpc('invoices:getById', idSchema, (id) => invoiceService.getById(id));
-  registerValidatedIpc('invoices:save', invoiceCreateSchema, (input) => invoiceService.save(input));
-  registerValidatedIpc('invoices:cancel', invoiceCancelSchema, (input) =>
-    invoiceService.cancel(input),
+  registerProtectedIpc('invoices:getById', 'billing.view', idSchema, (id) =>
+    invoiceService.getById(id),
   );
-  registerValidatedIpc('invoices:deleteDraft', idSchema, (id) => invoiceService.deleteDraft(id));
-  registerValidatedIpc('invoices:exportPdf', idSchema, (id) => pdfService.exportInvoicePdf(id));
-  registerValidatedIpc('invoices:print', idSchema, (id) => pdfService.printInvoice(id));
+  registerProtectedIpc('invoices:save', 'billing.create', invoiceCreateSchema, (input, user) =>
+    invoiceService.save(input, { id: user.id, name: user.displayName, role: user.role }),
+  );
+  registerProtectedIpc('invoices:cancel', 'billing.update', invoiceCancelSchema, (input, user) =>
+    invoiceService.cancel(input, { id: user.id, name: user.displayName }),
+  );
+  registerProtectedIpc('invoices:deleteDraft', 'billing.update', idSchema, (id) =>
+    invoiceService.deleteDraft(id),
+  );
+  registerProtectedIpc('invoices:exportPdf', 'billing.view', idSchema, (id) =>
+    pdfService.exportInvoicePdf(id),
+  );
+  registerProtectedIpc('invoices:print', 'billing.view', idSchema, (id) =>
+    pdfService.printInvoice(id),
+  );
 
-  // Purchases
-  registerValidatedIpc('purchases:list', purchaseListFilterSchema, (filter) =>
-    purchaseService.list(filter),
+  // Purchases (supplier details always redacted at IPC boundary)
+  registerProtectedIpc('purchases:list', 'purchases.view', purchaseListFilterSchema, (filter) =>
+    purchaseService.list(filter, { redactSupplier: true }),
   );
-  registerValidatedIpc('purchases:getById', idSchema, (id) => purchaseService.getById(id));
-  registerValidatedIpc('purchases:save', purchaseCreateSchema, (input) =>
-    purchaseService.save(input),
+  registerProtectedIpc('purchases:getById', 'purchases.view', idSchema, (id) =>
+    purchaseService.getById(id, { redactSupplier: true }),
   );
-  registerValidatedIpc('purchases:cancel', purchaseCancelSchema, (input) =>
-    purchaseService.cancel(input),
+  registerProtectedIpc(
+    'purchases:save',
+    'purchases.create',
+    purchaseCreateSchema,
+    (input, user) =>
+      purchaseService.save(
+        { ...input, supplierId: undefined },
+        { id: user.id, name: user.displayName },
+        { redactSupplier: true },
+      ),
   );
-  registerValidatedIpc('purchases:deleteDraft', idSchema, (id) => purchaseService.deleteDraft(id));
+  registerProtectedIpc(
+    'purchases:cancel',
+    'purchases.update',
+    purchaseCancelSchema,
+    (input, user) =>
+      purchaseService.cancel(
+        input,
+        { id: user.id, name: user.displayName },
+        { redactSupplier: true },
+      ),
+  );
+  registerProtectedIpc('purchases:deleteDraft', 'purchases.update', idSchema, (id) =>
+    purchaseService.deleteDraft(id),
+  );
 }

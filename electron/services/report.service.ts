@@ -2,23 +2,13 @@ import { dialog } from 'electron';
 import fs from 'node:fs';
 import {
   GstReportDTO,
-  ProfitLossReportDTO,
   PurchaseReportDTO,
   SalesReportDTO,
   StockReportDTO,
 } from '../../shared/types/api';
-import { toPaiseNumber } from '../../shared/utils/currency';
-import { getDb } from '../database/client';
 import { invoiceService } from './invoice.service';
 import { productService } from './product.service';
 import { purchaseService } from './purchase.service';
-
-function dateRangeBounds(fromDate: string, toDate: string) {
-  return {
-    gte: new Date(`${fromDate.slice(0, 10)}T00:00:00.000Z`),
-    lte: new Date(`${toDate.slice(0, 10)}T23:59:59.999Z`),
-  };
-}
 
 function formatPeriodKey(iso: string, groupBy: 'DAY' | 'MONTH' | 'YEAR'): string {
   if (groupBy === 'YEAR') return iso.slice(0, 4);
@@ -127,12 +117,18 @@ export const reportService = {
     };
   },
 
-  async purchases(input: { fromDate: string; toDate: string }): Promise<PurchaseReportDTO> {
-    const purchases = await purchaseService.list({
-      status: 'RECEIVED',
-      fromDate: input.fromDate,
-      toDate: input.toDate,
-    });
+  async purchases(
+    input: { fromDate: string; toDate: string },
+    options?: { redactSupplier?: boolean },
+  ): Promise<PurchaseReportDTO> {
+    const purchases = await purchaseService.list(
+      {
+        status: 'RECEIVED',
+        fromDate: input.fromDate,
+        toDate: input.toDate,
+      },
+      { redactSupplier: options?.redactSupplier ?? true },
+    );
 
     const summary = purchases.reduce(
       (acc, p) => {
@@ -302,74 +298,6 @@ export const reportService = {
       netGstLiabilityPaise: outwardSupplies.totalTaxPaise - inwardSupplies.totalTaxPaise,
       rateWiseOutward: Array.from(rateMap.values()).sort((a, b) => a.gstBps - b.gstBps),
       hsnSummary: Array.from(hsnMap.values()).sort((a, b) => a.hsnCode.localeCompare(b.hsnCode)),
-    };
-  },
-
-  async profitLoss(input: { fromDate: string; toDate: string }): Promise<ProfitLossReportDTO> {
-    const db = getDb();
-    const bounds = dateRangeBounds(input.fromDate, input.toDate);
-
-    const [invoices, expenses, customerPayments, supplierPayments] = await Promise.all([
-      db.salesInvoice.findMany({
-        where: { status: 'FINALIZED', invoiceDate: bounds },
-        include: { items: true },
-      }),
-      db.expense.findMany({
-        where: { status: 'ACTIVE', expenseDate: bounds },
-      }),
-      db.payment.aggregate({
-        where: { partyType: 'CUSTOMER', status: 'ACTIVE', paymentDate: bounds },
-        _sum: { amountPaise: true },
-      }),
-      db.payment.aggregate({
-        where: { partyType: 'SUPPLIER', status: 'ACTIVE', paymentDate: bounds },
-        _sum: { amountPaise: true },
-      }),
-    ]);
-
-    let revenueExclTaxPaise = 0;
-    let cogsPaise = 0;
-
-    for (const inv of invoices) {
-      revenueExclTaxPaise += toPaiseNumber(inv.taxablePaise);
-      for (const item of inv.items) {
-        cogsPaise += Math.round((item.qtyMilli * toPaiseNumber(item.costPricePaiseSnapshot)) / 1000);
-      }
-    }
-
-    const grossProfitPaise = revenueExclTaxPaise - cogsPaise;
-    const grossMarginPct =
-      revenueExclTaxPaise > 0
-        ? Number(((grossProfitPaise / revenueExclTaxPaise) * 100).toFixed(2))
-        : 0;
-
-    const expByCat = new Map<string, number>();
-    let operatingExpensesPaise = 0;
-    for (const exp of expenses) {
-      const amt = toPaiseNumber(exp.totalPaise);
-      operatingExpensesPaise += amt;
-      expByCat.set(exp.category, (expByCat.get(exp.category) ?? 0) + amt);
-    }
-
-    const netProfitPaise = grossProfitPaise - operatingExpensesPaise;
-    const netMarginPct =
-      revenueExclTaxPaise > 0
-        ? Number(((netProfitPaise / revenueExclTaxPaise) * 100).toFixed(2))
-        : 0;
-
-    return {
-      revenueExclTaxPaise,
-      cogsPaise,
-      grossProfitPaise,
-      grossMarginPct,
-      operatingExpensesPaise,
-      netProfitPaise,
-      netMarginPct,
-      cashReceivedPaise: toPaiseNumber(customerPayments._sum.amountPaise),
-      cashPaidSuppliersPaise: toPaiseNumber(supplierPayments._sum.amountPaise),
-      expensesByCategory: Array.from(expByCat.entries())
-        .map(([category, totalPaise]) => ({ category, totalPaise }))
-        .sort((a, b) => b.totalPaise - a.totalPaise),
     };
   },
 

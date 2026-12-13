@@ -14,7 +14,7 @@ type PurchaseWithItems = Prisma.PurchaseGetPayload<{
   include: { items: true };
 }>;
 
-function mapPurchase(row: PurchaseWithItems): PurchaseDTO {
+function mapPurchase(row: PurchaseWithItems, redactSupplier = false): PurchaseDTO {
   return {
     id: row.id,
     purchaseNumber: row.purchaseNumber,
@@ -25,10 +25,10 @@ function mapPurchase(row: PurchaseWithItems): PurchaseDTO {
     paymentStatus: row.paymentStatus as PurchaseDTO['paymentStatus'],
     supplyType: row.supplyType as PurchaseDTO['supplyType'],
     supplierId: row.supplierId,
-    supplierName: row.supplierName,
-    supplierGstin: row.supplierGstin,
-    supplierAddress: row.supplierAddress,
-    supplierStateCode: row.supplierStateCode,
+    supplierName: redactSupplier ? 'Internal Procurement' : row.supplierName,
+    supplierGstin: redactSupplier ? '' : row.supplierGstin,
+    supplierAddress: redactSupplier ? '' : row.supplierAddress,
+    supplierStateCode: redactSupplier ? '' : row.supplierStateCode,
     subtotalPaise: toPaiseNumber(row.subtotalPaise),
     discountPaise: toPaiseNumber(row.discountPaise),
     taxablePaise: toPaiseNumber(row.taxablePaise),
@@ -62,22 +62,28 @@ function mapPurchase(row: PurchaseWithItems): PurchaseDTO {
       totalTaxPaise: toPaiseNumber(item.totalTaxPaise),
       lineTotalPaise: toPaiseNumber(item.lineTotalPaise),
     })),
+    createdByName: row.createdByName || undefined,
+    updatedByName: row.updatedByName || undefined,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
 
 export const purchaseService = {
-  async list(filter?: {
-    search?: string;
-    supplierId?: number;
-    status?: 'DRAFT' | 'RECEIVED' | 'CANCELLED';
-    paymentStatus?: 'UNPAID' | 'PARTIAL' | 'PAID';
-    fromDate?: string;
-    toDate?: string;
-  }): Promise<PurchaseDTO[]> {
+  async list(
+    filter?: {
+      search?: string;
+      supplierId?: number;
+      status?: 'DRAFT' | 'RECEIVED' | 'CANCELLED';
+      paymentStatus?: 'UNPAID' | 'PARTIAL' | 'PAID';
+      fromDate?: string;
+      toDate?: string;
+    },
+    options?: { redactSupplier?: boolean },
+  ): Promise<PurchaseDTO[]> {
     const db = getDb();
     const search = filter?.search?.trim();
+    const redact = options?.redactSupplier ?? false;
 
     const rows = await db.purchase.findMany({
       where: {
@@ -97,7 +103,7 @@ export const purchaseService = {
               OR: [
                 { purchaseNumber: { contains: search } },
                 { supplierInvoiceNo: { contains: search } },
-                { supplierName: { contains: search } },
+                ...(!redact ? [{ supplierName: { contains: search } }] : []),
               ],
             }
           : {}),
@@ -106,10 +112,10 @@ export const purchaseService = {
       orderBy: [{ purchaseDate: 'desc' }, { id: 'desc' }],
     });
 
-    return rows.map(mapPurchase);
+    return rows.map((r) => mapPurchase(r, redact));
   },
 
-  async getById(id: number): Promise<PurchaseDTO> {
+  async getById(id: number, options?: { redactSupplier?: boolean }): Promise<PurchaseDTO> {
     const db = getDb();
     const row = await db.purchase.findUnique({
       where: { id },
@@ -118,33 +124,37 @@ export const purchaseService = {
     if (!row) {
       throw new AppServiceError('NOT_FOUND', 'Purchase record not found');
     }
-    return mapPurchase(row);
+    return mapPurchase(row, options?.redactSupplier ?? false);
   },
 
-  async save(input: {
-    id?: number;
-    supplierId: number;
-    supplierInvoiceNo: string;
-    purchaseDate: string;
-    dueDate?: string | null;
-    supplyType?: 'INTRA_STATE' | 'INTER_STATE';
-    finalize: boolean;
-    extraDiscountPaise: number;
-    notes: string;
-    items: Array<{
-      productId: number;
-      qtyMilli: number;
-      unitCostPaise: number;
-      discountPaise: number;
-      gstBps: number;
-    }>;
-    initialPayment?: {
-      amountPaise: number;
-      paymentMode: 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE' | 'CARD' | 'OTHER';
-      referenceNo: string;
+  async save(
+    input: {
+      id?: number;
+      supplierId?: number;
+      supplierInvoiceNo: string;
+      purchaseDate: string;
+      dueDate?: string | null;
+      supplyType?: 'INTRA_STATE' | 'INTER_STATE';
+      finalize: boolean;
+      extraDiscountPaise: number;
       notes: string;
-    };
-  }): Promise<PurchaseDTO> {
+      items: Array<{
+        productId: number;
+        qtyMilli: number;
+        unitCostPaise: number;
+        discountPaise: number;
+        gstBps: number;
+      }>;
+      initialPayment?: {
+        amountPaise: number;
+        paymentMode: 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE' | 'CARD' | 'OTHER';
+        referenceNo: string;
+        notes: string;
+      };
+    },
+    actor?: { id: number; name: string },
+    options?: { redactSupplier?: boolean },
+  ): Promise<PurchaseDTO> {
     const db = getDb();
     const purchaseDate = new Date(input.purchaseDate);
     const dueDate = input.dueDate ? new Date(input.dueDate) : null;
@@ -156,9 +166,28 @@ export const purchaseService = {
         create: { id: 1 },
       });
 
-      const supplier = await tx.supplier.findUnique({ where: { id: input.supplierId } });
-      if (!supplier) {
+      let supplier = input.supplierId
+        ? await tx.supplier.findUnique({ where: { id: input.supplierId } })
+        : null;
+
+      if (input.supplierId && !supplier) {
         throw new AppServiceError('NOT_FOUND', 'Selected supplier not found');
+      }
+
+      if (!supplier) {
+        supplier =
+          (await tx.supplier.findFirst({
+            where: { name: 'Internal Stock Procurement' },
+          })) ??
+          (await tx.supplier.create({
+            data: {
+              name: 'Internal Stock Procurement',
+              stateName: settings.stateName || 'Tamil Nadu',
+              stateCode: settings.stateCode || '33',
+              notes: 'System internal supplier anchor for privacy-protected purchases',
+              isActive: false,
+            },
+          }));
       }
 
       if (input.id) {
@@ -300,6 +329,7 @@ export const purchaseService = {
           where: { id: input.id },
           data: {
             ...purchaseData,
+            ...(actor ? { updatedByUserId: actor.id, updatedByName: actor.name } : {}),
             items: { create: itemRows },
           },
           include: { items: true },
@@ -308,6 +338,10 @@ export const purchaseService = {
         purchaseRecord = await tx.purchase.create({
           data: {
             ...purchaseData,
+            createdByUserId: actor?.id ?? null,
+            updatedByUserId: actor?.id ?? null,
+            createdByName: actor?.name ?? '',
+            updatedByName: actor?.name ?? '',
             items: { create: itemRows },
           },
           include: { items: true },
@@ -337,7 +371,7 @@ export const purchaseService = {
               referenceType: 'PURCHASE',
               referenceId: purchaseRecord.id,
               referenceNumber: purchaseRecord.purchaseNumber,
-              reason: `Purchase from ${supplier.name}`,
+              reason: 'Stock received via purchase',
             },
           });
         }
@@ -367,6 +401,8 @@ export const purchaseService = {
               paymentMode: input.initialPayment.paymentMode,
               referenceNo: input.initialPayment.referenceNo,
               notes: input.initialPayment.notes || `Paid against ${purchaseRecord.purchaseNumber}`,
+              createdByUserId: actor?.id ?? null,
+              createdByName: actor?.name ?? '',
               allocations: {
                 create: {
                   purchaseId: purchaseRecord.id,
@@ -381,10 +417,14 @@ export const purchaseService = {
       return purchaseRecord;
     });
 
-    return mapPurchase(saved);
+    return mapPurchase(saved, options?.redactSupplier ?? false);
   },
 
-  async cancel(input: { id: number; reason: string }): Promise<PurchaseDTO> {
+  async cancel(
+    input: { id: number; reason: string },
+    actor?: { id: number; name: string },
+    options?: { redactSupplier?: boolean },
+  ): Promise<PurchaseDTO> {
     const db = getDb();
     const updated = await db.$transaction(async (tx) => {
       const purchase = await tx.purchase.findUnique({
@@ -443,12 +483,13 @@ export const purchaseService = {
           status: 'CANCELLED',
           cancellationReason: input.reason,
           cancelledAt: new Date(),
+          ...(actor ? { updatedByUserId: actor.id, updatedByName: actor.name } : {}),
         },
         include: { items: true },
       });
     });
 
-    return mapPurchase(updated);
+    return mapPurchase(updated, options?.redactSupplier ?? false);
   },
 
   async deleteDraft(id: number): Promise<{ deleted: boolean }> {

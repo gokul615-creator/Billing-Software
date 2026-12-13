@@ -8,6 +8,26 @@ export const nonNegativeQtyMilliSchema = z.number().int().nonnegative().max(1_00
 export const gstBpsSchema = z.number().int().min(0).max(5000);
 export const discountBpsSchema = z.number().int().min(0).max(10000);
 
+export const phoneSchema = z
+  .string()
+  .trim()
+  .refine(
+    (v) => v === '' || /^[0-9+\-\s()]{7,20}$/.test(v),
+    'Enter a valid phone number (7–20 digits)',
+  )
+  .optional()
+  .default('');
+
+export const emailSchema = z
+  .string()
+  .trim()
+  .refine(
+    (v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v),
+    'Enter a valid email address',
+  )
+  .optional()
+  .default('');
+
 export const gstinSchema = z
   .string()
   .trim()
@@ -46,6 +66,7 @@ export const businessSettingsUpdateSchema = z.object({
   phone: z.string().trim().max(30).optional().default(''),
   email: z.string().trim().max(120).optional().default(''),
   website: z.string().trim().max(150).optional().default(''),
+  logoDataUrl: z.string().max(600_000).optional().default(''),
   bankName: z.string().trim().max(100).optional().default(''),
   bankAccountNumber: z.string().trim().max(40).optional().default(''),
   bankIfsc: z.string().trim().toUpperCase().max(20).optional().default(''),
@@ -57,12 +78,14 @@ export const businessSettingsUpdateSchema = z.object({
   nextPurchaseNumber: z.number().int().positive(),
   paymentPrefix: z.string().trim().min(1).max(12).toUpperCase(),
   nextPaymentNumber: z.number().int().positive(),
-  expensePrefix: z.string().trim().min(1).max(12).toUpperCase(),
-  nextExpenseNumber: z.number().int().positive(),
+  expensePrefix: z.string().trim().min(1).max(12).toUpperCase().optional().default('EXP'),
+  nextExpenseNumber: z.number().int().positive().optional().default(1),
   financialYearStartMonth: z.number().int().min(1).max(12).default(4),
+  defaultInvoiceFormat: z.enum(['A4_GST', 'A4_COMPACT']).default('A4_GST'),
   defaultTerms: z.string().trim().max(1000).optional().default(''),
   invoiceFooterNote: z.string().trim().max(500).optional().default(''),
   enableRoundOff: z.boolean().default(true),
+  allowNegativeStock: z.boolean().default(false),
   autoBackupOnExit: z.boolean().default(false),
   backupRetentionCount: z.number().int().min(1).max(50).default(10),
 });
@@ -86,7 +109,7 @@ export const productCreateSchema = z.object({
   hsnCode: z.string().trim().max(20).optional().default(''),
   description: z.string().trim().max(500).optional().default(''),
   categoryId: idSchema.nullable().optional(),
-  unit: z.string().trim().min(1).max(20).default('PCS'),
+  unit: z.string().trim().min(1, 'Unit is required').max(30).default('PCS'),
   purchasePricePaise: paiseSchema,
   sellingPricePaise: paiseSchema,
   mrpPaise: paiseSchema.nullable().optional(),
@@ -118,12 +141,12 @@ export const stockAdjustmentSchema = z.object({
   reason: z.string().trim().min(3, 'Adjustment reason is required').max(300),
 });
 
-// Customer & Supplier
+// Customer
 export const partyBaseSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(150),
   contactPerson: z.string().trim().max(100).optional().default(''),
-  phone: z.string().trim().max(30).optional().default(''),
-  email: z.string().trim().max(120).optional().default(''),
+  phone: phoneSchema,
+  email: emailSchema,
   gstin: gstinSchema,
   address: z.string().trim().max(400).optional().default(''),
   city: z.string().trim().max(80).optional().default(''),
@@ -207,7 +230,7 @@ export const purchaseLineInputSchema = z.object({
 
 export const purchaseCreateSchema = z.object({
   id: idSchema.optional(),
-  supplierId: idSchema,
+  supplierId: idSchema.optional(),
   supplierInvoiceNo: z.string().trim().max(80).optional().default(''),
   purchaseDate: isoDateSchema,
   dueDate: isoDateSchema.nullable().optional(),
@@ -279,45 +302,6 @@ export const paymentListFilterSchema = z
   })
   .optional();
 
-// Expenses
-export const expenseCreateSchema = z.object({
-  expenseDate: isoDateSchema,
-  category: z.enum([
-    'RENT',
-    'ELECTRICITY',
-    'SALARY',
-    'TRANSPORT',
-    'PACKAGING',
-    'MAINTENANCE',
-    'MARKETING',
-    'OFFICE',
-    'TAXES',
-    'OTHER',
-  ]),
-  title: z.string().trim().min(2, 'Expense title is required').max(150),
-  vendorName: z.string().trim().max(150).optional().default(''),
-  amountPaise: paiseSchema.refine((v) => v > 0, 'Amount must be greater than zero'),
-  gstPaise: paiseSchema.default(0),
-  paymentMode: z.enum(['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'CARD', 'OTHER']),
-  referenceNo: z.string().trim().max(100).optional().default(''),
-  notes: z.string().trim().max(500).optional().default(''),
-});
-
-export const expenseVoidSchema = z.object({
-  id: idSchema,
-  reason: z.string().trim().min(3, 'Void reason is required').max(300),
-});
-
-export const expenseListFilterSchema = z
-  .object({
-    category: z.string().trim().optional(),
-    status: z.enum(['ACTIVE', 'VOIDED']).optional(),
-    fromDate: isoDateSchema.optional(),
-    toDate: isoDateSchema.optional(),
-    search: z.string().trim().optional(),
-  })
-  .optional();
-
 // Reports
 export const reportDateRangeSchema = z.object({
   fromDate: isoDateSchema,
@@ -335,4 +319,45 @@ export const exportHtmlPdfSchema = z.object({
   defaultFileName: z.string().trim().min(1).max(120),
   title: z.string().trim().min(1).max(200),
   html: z.string().min(10),
+});
+
+// Authentication & Employees
+export const usernameSchema = z
+  .string()
+  .trim()
+  .min(3, 'Username must be at least 3 characters')
+  .max(40, 'Username must be at most 40 characters')
+  .regex(/^[a-zA-Z0-9._-]+$/, 'Username can contain letters, numbers, dots, underscores, and hyphens');
+
+export const passwordSchema = z
+  .string()
+  .min(6, 'Password must be at least 6 characters')
+  .max(128, 'Password is too long');
+
+export const authSetupAdminSchema = z.object({
+  username: usernameSchema,
+  displayName: z.string().trim().min(2, 'Display name is required').max(80),
+  password: passwordSchema,
+});
+
+export const authLoginSchema = z.object({
+  username: z.string().trim().min(1, 'Username is required').max(60),
+  password: z.string().min(1, 'Password is required').max(128),
+});
+
+export const employeeCreateSchema = z.object({
+  username: usernameSchema,
+  displayName: z.string().trim().max(80).optional().default(''),
+  password: passwordSchema,
+});
+
+export const employeeUpdateSchema = z.object({
+  id: idSchema,
+  displayName: z.string().trim().max(80).optional().default(''),
+  isActive: z.boolean(),
+});
+
+export const employeeResetPasswordSchema = z.object({
+  id: idSchema,
+  newPassword: passwordSchema,
 });

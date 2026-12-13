@@ -78,12 +78,14 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
         <div className="flex items-start gap-3">
           <div
             className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
-              variant === 'danger' ? 'bg-rose-100 text-rose-600' : 'bg-brand-100 text-brand-600'
+              variant === 'danger'
+                ? 'bg-[#FBEEEC] text-olive-error'
+                : 'bg-olive-light text-olive-primary'
             }`}
           >
             <AlertTriangle className="h-5 w-5" />
           </div>
-          <p className="text-sm leading-relaxed text-slate-600">{message}</p>
+          <p className="text-sm leading-relaxed text-olive-ink">{message}</p>
         </div>
         {requireReason && (
           <Input
@@ -95,7 +97,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             error={err}
           />
         )}
-        {!requireReason && err && <p className="text-xs text-rose-600">{err}</p>}
+        {!requireReason && err && <p className="text-xs text-olive-error">{err}</p>}
       </div>
     </Modal>
   );

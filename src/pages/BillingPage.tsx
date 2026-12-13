@@ -1,13 +1,35 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Ban, Eye, FileDown, Plus, Printer, Receipt, Trash2 } from 'lucide-react';
-import { GST_RATE_SLABS, PAYMENT_MODES, PaymentMode } from '@shared/constants/gst';
 import {
+  Ban,
+  Eye,
+  FileDown,
+  Plus,
+  Printer,
+  Receipt,
+  Trash2,
+  UserPlus,
+} from 'lucide-react';
+import {
+  extractStateCodeFromGstin,
+  GST_RATE_SLABS,
+  INDIAN_STATES,
+  PAYMENT_MODES,
+  PaymentMode,
+} from '@shared/constants/gst';
+import { hasPermission } from '@shared/constants/permissions';
+import {
+  AuthUserDTO,
   BusinessSettingsDTO,
   CustomerDTO,
   ProductDTO,
   SalesInvoiceDTO,
 } from '@shared/types/api';
-import { amountInWordsINR, formatINR, paiseToDecimalString, rupeesToPaise } from '@shared/utils/currency';
+import {
+  amountInWordsINR,
+  formatINR,
+  paiseToDecimalString,
+  rupeesToPaise,
+} from '@shared/utils/currency';
 import {
   calculateDocumentTotals,
   calculateLinesWithExtraDiscount,
@@ -16,6 +38,7 @@ import {
   SupplyType,
 } from '@shared/utils/gst';
 import { formatQty, milliToQty, qtyToMilli } from '@shared/utils/quantity';
+import { GarudaLogo } from '../components/common/GarudaLogo';
 import { SearchInput } from '../components/common/SearchInput';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -26,7 +49,7 @@ import { Input } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
 import { Select } from '../components/ui/Select';
 import { useToast } from '../hooks/useToast';
-import { unwrapApi } from '../lib/api';
+import { formatLocalDateInput, unwrapApi } from '../lib/api';
 
 interface InvoiceLineDraft {
   productId: number;
@@ -36,12 +59,20 @@ interface InvoiceLineDraft {
   gstBps: number;
 }
 
+type BillPaymentChoice = 'PAID' | 'PARTIAL' | 'UNPAID';
+
 interface BillingPageProps {
+  currentUser: AuthUserDTO;
   openNewOnMount?: boolean;
   onConsumedOpenNew?: () => void;
 }
 
-export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onConsumedOpenNew }) => {
+export const BillingPage: React.FC<BillingPageProps> = ({
+  currentUser,
+  openNewOnMount,
+  onConsumedOpenNew,
+}) => {
+  const canApplyDiscount = hasPermission(currentUser.role, 'billing.applyDiscount');
   const toast = useToast();
   const [invoices, setInvoices] = useState<SalesInvoiceDTO[]>([]);
   const [customers, setCustomers] = useState<CustomerDTO[]>([]);
@@ -59,17 +90,31 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingDraftId, setEditingDraftId] = useState<number | undefined>(undefined);
   const [customerId, setCustomerId] = useState('');
-  const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [invoiceDate, setInvoiceDate] = useState(() => formatLocalDateInput());
   const [dueDate, setDueDate] = useState('');
   const [supplyTypeOverride, setSupplyTypeOverride] = useState<SupplyType>('INTRA_STATE');
   const [lines, setLines] = useState<InvoiceLineDraft[]>([]);
+  const [productSearch, setProductSearch] = useState('');
   const [extraDiscountStr, setExtraDiscountStr] = useState('0');
   const [notes, setNotes] = useState('');
-  const [payNow, setPayNow] = useState(true);
+  const [paymentChoice, setPaymentChoice] = useState<BillPaymentChoice>('PAID');
   const [payAmountStr, setPayAmountStr] = useState('');
   const [payMode, setPayMode] = useState<PaymentMode>('CASH');
   const [payRef, setPayRef] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Quick Add Customer inside Billing
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [quickCustOpen, setQuickCustOpen] = useState(false);
+  const [quickCustName, setQuickCustName] = useState('');
+  const [quickCustPhone, setQuickCustPhone] = useState('');
+  const [quickCustEmail, setQuickCustEmail] = useState('');
+  const [quickCustAddress, setQuickCustAddress] = useState('');
+  const [quickCustGstin, setQuickCustGstin] = useState('');
+  const [quickCustStateCode, setQuickCustStateCode] = useState('33');
+  const [quickCustOpeningStr, setQuickCustOpeningStr] = useState('0');
+  const [quickCustError, setQuickCustError] = useState<string | null>(null);
+  const [quickCustSaving, setQuickCustSaving] = useState(false);
 
   const [previewInvoice, setPreviewInvoice] = useState<SalesInvoiceDTO | null>(null);
   const [cancelTarget, setCancelTarget] = useState<SalesInvoiceDTO | null>(null);
@@ -82,7 +127,11 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
           window.api.invoices.list({
             search: search || undefined,
             status: (statusFilter || undefined) as 'DRAFT' | 'FINALIZED' | 'CANCELLED' | undefined,
-            paymentStatus: (paymentFilter || undefined) as 'UNPAID' | 'PARTIAL' | 'PAID' | undefined,
+            paymentStatus: (paymentFilter || undefined) as
+              | 'UNPAID'
+              | 'PARTIAL'
+              | 'PAID'
+              | undefined,
             fromDate: fromDate || undefined,
             toDate: toDate || undefined,
           }),
@@ -110,17 +159,17 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
   const productMap = new Map(products.map((p) => [p.id, p]));
 
   const openNewInvoice = useCallback(() => {
-    if (customers.length === 0 || products.length === 0) {
-      toast.info('Setup required', 'Add at least one active customer and one active product first.');
+    if (products.length === 0) {
+      toast.info('Add products first', 'Add at least one active product before creating a bill.');
       return;
     }
     const firstCust = customers[0];
     const firstProd = products.find((p) => p.stockMilli > 0) ?? products[0];
     setEditingDraftId(undefined);
-    setCustomerId(String(firstCust.id));
-    setInvoiceDate(new Date().toISOString().slice(0, 10));
+    setCustomerId(firstCust ? String(firstCust.id) : '');
+    setInvoiceDate(formatLocalDateInput());
     setDueDate('');
-    setSupplyTypeOverride(determineSupplyType(settings?.stateCode, firstCust.stateCode));
+    setSupplyTypeOverride(determineSupplyType(settings?.stateCode, firstCust?.stateCode));
     setLines([
       {
         productId: firstProd.id,
@@ -130,9 +179,11 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
         gstBps: firstProd.gstBps,
       },
     ]);
+    setProductSearch('');
+    setCustomerSearch('');
     setExtraDiscountStr('0');
     setNotes('');
-    setPayNow(false);
+    setPaymentChoice('PAID');
     setPayAmountStr('');
     setPayMode('CASH');
     setPayRef('');
@@ -157,13 +208,15 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
         productId: item.productId,
         qtyStr: String(milliToQty(item.qtyMilli)),
         unitPriceStr: paiseToDecimalString(item.unitPricePaise),
-        discountPctStr: String(item.discountBps / 100),
+        discountPctStr: canApplyDiscount ? String(item.discountBps / 100) : '0',
         gstBps: item.gstBps,
       })),
     );
+    setProductSearch('');
+    setCustomerSearch('');
     setExtraDiscountStr('0');
     setNotes(inv.notes);
-    setPayNow(false);
+    setPaymentChoice('UNPAID');
     setPayAmountStr('');
     setEditorOpen(true);
   };
@@ -180,20 +233,148 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
     lines.map((l) => ({
       qtyMilli: qtyToMilli(l.qtyStr || '0'),
       unitPricePaise: rupeesToPaise(l.unitPriceStr || '0'),
-      discountBps: Math.round((Number(l.discountPctStr) || 0) * 100),
+      discountBps: canApplyDiscount ? Math.round((Number(l.discountPctStr) || 0) * 100) : 0,
       gstBps: l.gstBps,
       supplyType: supplyTypeOverride,
     })),
-    rupeesToPaise(extraDiscountStr || '0'),
+    canApplyDiscount ? rupeesToPaise(extraDiscountStr || '0') : 0,
   );
 
-  const docTotals = calculateDocumentTotals(
-    computedLines,
-    settings?.enableRoundOff ?? true,
-  );
+  const docTotals = calculateDocumentTotals(computedLines, settings?.enableRoundOff ?? true);
+
+  const effectivePaidPaise =
+    paymentChoice === 'PAID'
+      ? docTotals.grandTotalPaise
+      : paymentChoice === 'PARTIAL'
+        ? rupeesToPaise(payAmountStr || '0')
+        : 0;
+
+  const balanceDuePaise = Math.max(0, docTotals.grandTotalPaise - effectivePaidPaise);
+
+  const filteredQuickProducts = productSearch.trim()
+    ? products
+        .filter((p) => {
+          const q = productSearch.trim().toLowerCase();
+          return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
+        })
+        .slice(0, 6)
+    : [];
+
+  const addProductLine = (prod: ProductDTO) => {
+    setLines((prev) => [
+      ...prev,
+      {
+        productId: prod.id,
+        qtyStr: '1',
+        unitPriceStr: paiseToDecimalString(prod.sellingPricePaise),
+        discountPctStr: '0',
+        gstBps: prod.gstBps,
+      },
+    ]);
+    setProductSearch('');
+  };
+
+  const openQuickCustomerModal = () => {
+    setQuickCustError(null);
+    setQuickCustStateCode(settings?.stateCode || '33');
+    setQuickCustOpen(true);
+  };
+
+  const handleQuickCreateCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (quickCustSaving) return;
+
+    const trimmedName = quickCustName.trim();
+    const trimmedPhone = quickCustPhone.trim();
+    const trimmedEmail = quickCustEmail.trim();
+    const trimmedGstin = quickCustGstin.trim().toUpperCase();
+
+    if (trimmedName.length < 2) {
+      setQuickCustError('Customer name is required (at least 2 characters).');
+      return;
+    }
+    if (trimmedPhone && !/^[0-9+\-\s()]{7,20}$/.test(trimmedPhone)) {
+      setQuickCustError('Enter a valid phone number (7–20 digits).');
+      return;
+    }
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setQuickCustError('Enter a valid email address.');
+      return;
+    }
+    if (
+      trimmedGstin &&
+      !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(trimmedGstin)
+    ) {
+      setQuickCustError('Invalid 15-character GSTIN format (e.g. 33ABCDE1234F1Z5).');
+      return;
+    }
+
+    setQuickCustError(null);
+    setQuickCustSaving(true);
+    try {
+      const stateName = INDIAN_STATES.find((s) => s.code === quickCustStateCode)?.name ?? '';
+      const created = await unwrapApi(
+        window.api.customers.create({
+          name: trimmedName,
+          contactPerson: '',
+          phone: trimmedPhone,
+          email: trimmedEmail,
+          gstin: trimmedGstin,
+          address: quickCustAddress.trim(),
+          city: '',
+          stateName,
+          stateCode: quickCustStateCode,
+          pincode: '',
+          openingBalancePaise: rupeesToPaise(quickCustOpeningStr || '0'),
+          creditLimitPaise: null,
+          notes: '',
+        }),
+      );
+      setCustomers((prev) => [created, ...prev]);
+      setCustomerId(String(created.id));
+      setCustomerSearch('');
+      setSupplyTypeOverride(determineSupplyType(settings?.stateCode, created.stateCode));
+      setQuickCustOpen(false);
+      setQuickCustName('');
+      setQuickCustPhone('');
+      setQuickCustEmail('');
+      setQuickCustAddress('');
+      setQuickCustGstin('');
+      setQuickCustOpeningStr('0');
+      setQuickCustError(null);
+      toast.success('Customer added & selected', `${created.name} is now selected on this bill.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save customer';
+      setQuickCustError(msg);
+      toast.error('Failed to add customer', msg);
+    } finally {
+      setQuickCustSaving(false);
+    }
+  };
+
+  const filteredCustomersForSelect = customerSearch.trim()
+    ? customers.filter((c) => {
+        const q = customerSearch.trim().toLowerCase();
+        return (
+          c.name.toLowerCase().includes(q) ||
+          c.phone.toLowerCase().includes(q) ||
+          c.gstin.toLowerCase().includes(q)
+        );
+      })
+    : customers;
 
   const handleSave = async (finalize: boolean) => {
-    if (!customerId || lines.length === 0) return;
+    if (!customerId) {
+      toast.error('Select a customer', 'Choose an existing customer or add a new one.');
+      return;
+    }
+    if (lines.length === 0) return;
+
+    if (finalize && paymentChoice === 'PARTIAL' && effectivePaidPaise <= 0) {
+      toast.error('Enter partial amount', 'Enter the amount received or switch to Credit (Unpaid).');
+      return;
+    }
+
     setSaving(true);
     try {
       const saved = await unwrapApi(
@@ -204,21 +385,21 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
           dueDate: dueDate || null,
           supplyType: supplyTypeOverride,
           finalize,
-          extraDiscountPaise: rupeesToPaise(extraDiscountStr || '0'),
+          extraDiscountPaise: canApplyDiscount ? rupeesToPaise(extraDiscountStr || '0') : 0,
           notes,
           terms: settings?.defaultTerms ?? '',
           items: lines.map((l) => ({
             productId: l.productId,
             qtyMilli: qtyToMilli(l.qtyStr || '0'),
             unitPricePaise: rupeesToPaise(l.unitPriceStr || '0'),
-            discountBps: Math.round((Number(l.discountPctStr) || 0) * 100),
+            discountBps: canApplyDiscount ? Math.round((Number(l.discountPctStr) || 0) * 100) : 0,
             discountPaise: 0,
             gstBps: l.gstBps,
           })),
           initialPayment:
-            finalize && payNow && rupeesToPaise(payAmountStr || '0') > 0
+            finalize && effectivePaidPaise > 0
               ? {
-                  amountPaise: rupeesToPaise(payAmountStr),
+                  amountPaise: effectivePaidPaise,
                   paymentMode: payMode,
                   referenceNo: payRef,
                   notes: '',
@@ -226,9 +407,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
               : undefined,
         }),
       );
-      toast.success(
-        finalize ? `Invoice ${saved.invoiceNumber} finalized` : 'Draft invoice saved',
-      );
+      toast.success(finalize ? `Invoice ${saved.invoiceNumber} created` : 'Draft saved');
       setEditorOpen(false);
       await loadAll();
       if (finalize) {
@@ -245,7 +424,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
     try {
       const res = await unwrapApi(window.api.invoices.exportPdf(id));
       if (res.filePath) {
-        toast.success('PDF Exported', `Saved to ${res.filePath}`);
+        toast.success('PDF saved', res.filePath);
       }
     } catch (err) {
       toast.error('PDF export failed', err instanceof Error ? err.message : undefined);
@@ -282,18 +461,18 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-slate-900">Sales & GST Billing</h2>
-          <p className="text-xs text-slate-500">
-            Generate GST-compliant wholesale tax invoices, export A4 PDFs, print, and track payment status.
+          <h2 className="text-lg font-semibold text-olive-dark">Sales &amp; Billing</h2>
+          <p className="text-xs text-olive-muted">
+            Create GST invoices quickly, track payment status, print bills, or download A4 PDFs.
           </p>
         </div>
         <Button icon={<Plus className="h-4 w-4" />} onClick={openNewInvoice}>
-          New GST Invoice
+          Create New Bill
         </Button>
       </div>
 
       <Card>
-        <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4">
+        <div className="flex flex-wrap items-center gap-3 border-b border-olive-border p-4">
           <SearchInput
             value={search}
             onChange={setSearch}
@@ -303,7 +482,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700"
+            className="h-9 rounded-[8px] border border-olive-border bg-white px-3 text-sm text-olive-ink"
           >
             <option value="">All Status</option>
             <option value="FINALIZED">Finalized</option>
@@ -313,67 +492,64 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
           <select
             value={paymentFilter}
             onChange={(e) => setPaymentFilter(e.target.value)}
-            className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700"
+            className="h-9 rounded-[8px] border border-olive-border bg-white px-3 text-sm text-olive-ink"
           >
-            <option value="">All Payment Status</option>
+            <option value="">All Payments</option>
             <option value="PAID">Paid</option>
-            <option value="PARTIAL">Partially Paid</option>
+            <option value="PARTIAL">Partial</option>
             <option value="UNPAID">Unpaid</option>
           </select>
           <input
             type="date"
             value={fromDate}
             onChange={(e) => setFromDate(e.target.value)}
-            className="h-9 rounded-lg border border-slate-300 px-2.5 text-xs text-slate-700"
+            className="h-9 rounded-[8px] border border-olive-border px-2.5 text-xs text-olive-ink"
           />
           <input
             type="date"
             value={toDate}
             onChange={(e) => setToDate(e.target.value)}
-            className="h-9 rounded-lg border border-slate-300 px-2.5 text-xs text-slate-700"
+            className="h-9 rounded-[8px] border border-olive-border px-2.5 text-xs text-olive-ink"
           />
         </div>
 
         {loading ? (
-          <div className="py-12 text-center text-sm text-slate-500">Loading invoices...</div>
+          <div className="py-12 text-center text-sm text-olive-muted">Loading invoices...</div>
         ) : invoices.length === 0 ? (
           <EmptyState
             icon={<Receipt className="h-6 w-6" />}
-            title="No sales invoices found"
-            description="Create your first wholesale GST invoice to automatically deduct stock and generate PDFs."
-            action={<Button onClick={openNewInvoice}>Create First Invoice</Button>}
+            title="No sales bills found"
+            description="Create your first GST sales invoice to deduct stock automatically and export PDFs."
+            action={<Button onClick={openNewInvoice}>Create First Bill</Button>}
           />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <thead className="border-b border-olive-border bg-olive-pale/70 text-xs font-semibold uppercase tracking-wide text-olive-muted">
                 <tr>
                   <th className="px-4 py-3">Invoice #</th>
                   <th className="px-4 py-3">Date</th>
                   <th className="px-4 py-3">Customer</th>
-                  <th className="px-4 py-3">Tax Type</th>
+                  <th className="px-4 py-3">GST Type</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Payment</th>
                   <th className="px-4 py-3 text-right">Grand Total</th>
-                  <th className="px-4 py-3 text-right">Balance</th>
+                  <th className="px-4 py-3 text-right">Balance Due</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-olive-border/60">
                 {invoices.map((inv) => (
-                  <tr key={inv.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-900">
+                  <tr key={inv.id} className="hover:bg-olive-pale/40">
+                    <td className="px-4 py-3 font-mono text-xs font-semibold text-olive-dark">
                       {inv.invoiceNumber}
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">{inv.invoiceDate.slice(0, 10)}</td>
-                    <td className="px-4 py-3">
-                      <p className="font-medium text-slate-900">{inv.customerName}</p>
-                      {inv.customerGstin && (
-                        <p className="font-mono text-[10px] text-slate-400">{inv.customerGstin}</p>
-                      )}
+                    <td className="px-4 py-3 text-xs text-olive-muted">
+                      {inv.invoiceDate.slice(0, 10)}
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">
-                      {inv.supplyType === 'INTER_STATE' ? 'IGST' : 'CGST+SGST'}
+                    <td className="px-4 py-3 font-medium text-olive-ink">{inv.customerName}</td>
+                    <td className="px-4 py-3 text-xs text-olive-muted">
+                      {inv.supplyType === 'INTER_STATE' ? 'IGST' : 'CGST + SGST'}
                     </td>
                     <td className="px-4 py-3">
                       <Badge
@@ -381,7 +557,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                           inv.status === 'FINALIZED'
                             ? 'green'
                             : inv.status === 'DRAFT'
-                              ? 'blue'
+                              ? 'olive'
                               : 'red'
                         }
                       >
@@ -395,29 +571,33 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                             ? 'green'
                             : inv.paymentStatus === 'PARTIAL'
                               ? 'amber'
-                              : 'slate'
+                              : 'red'
                         }
                       >
                         {inv.paymentStatus}
                       </Badge>
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold tabular-nums text-slate-900">
+                    <td className="px-4 py-3 text-right font-semibold tabular-nums text-olive-dark">
                       {formatINR(inv.grandTotalPaise)}
                     </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-amber-700">
+                    <td className="px-4 py-3 text-right tabular-nums text-olive-warning">
                       {formatINR(inv.balancePaise)}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1">
                         {inv.status === 'DRAFT' ? (
                           <>
-                            <Button variant="ghost" size="sm" onClick={() => openDraftEditor(inv)}>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => openDraftEditor(inv)}
+                            >
                               Edit
                             </Button>
                             <Button
                               variant="ghost"
                               size="sm"
-                              icon={<Trash2 className="h-3.5 w-3.5 text-rose-600" />}
+                              icon={<Trash2 className="h-3.5 w-3.5 text-olive-error" />}
                               onClick={() => handleDeleteDraft(inv.id)}
                             />
                           </>
@@ -435,20 +615,20 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                               size="sm"
                               icon={<FileDown className="h-3.5 w-3.5" />}
                               onClick={() => handleExportPdf(inv.id)}
-                              title="Export PDF"
+                              title="Download A4 PDF"
                             />
                             <Button
                               variant="ghost"
                               size="sm"
                               icon={<Printer className="h-3.5 w-3.5" />}
                               onClick={() => handlePrint(inv.id)}
-                              title="Print Invoice"
+                              title="Print / Reprint"
                             />
                             {inv.status === 'FINALIZED' && (
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                icon={<Ban className="h-3.5 w-3.5 text-rose-600" />}
+                                icon={<Ban className="h-3.5 w-3.5 text-olive-error" />}
                                 onClick={() => setCancelTarget(inv)}
                                 title="Cancel Invoice"
                               />
@@ -465,43 +645,70 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
         )}
       </Card>
 
-      {/* Invoice Editor Modal */}
+      {/* Fast Single-Screen Invoice Editor Modal */}
       <Modal
         open={editorOpen}
         onClose={() => setEditorOpen(false)}
-        title={editingDraftId ? 'Edit Draft Invoice' : 'Create Wholesale GST Invoice'}
-        subtitle="Finalizing assigns a sequential invoice number and deducts stock atomically"
+        title={editingDraftId ? 'Edit Draft Bill' : 'Create Sales Invoice'}
+        subtitle="Select customer, add products, verify GST, and save"
         maxWidthClass="max-w-6xl"
         footer={
           <>
             <Button variant="outline" onClick={() => setEditorOpen(false)} disabled={saving}>
-              Close
+              Cancel
             </Button>
             <Button variant="secondary" onClick={() => handleSave(false)} loading={saving}>
               Save Draft
             </Button>
             <Button onClick={() => handleSave(true)} loading={saving}>
-              Finalize & Generate Invoice
+              Save &amp; Generate Invoice
             </Button>
           </>
         }
       >
-        <div className="space-y-5">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-5">
-            <div className="md:col-span-2">
-              <Select
-                label="Customer (Billed To)"
-                required
-                value={customerId}
-                onChange={(e) => handleCustomerChange(e.target.value)}
-              >
-                {customers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} {c.stateCode ? `(${c.stateCode})` : ''}
-                  </option>
-                ))}
-              </Select>
+        <div className="space-y-4">
+          {/* Customer & Date Row */}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-6">
+            <div className="md:col-span-3 space-y-2">
+              <div className="flex items-end gap-2">
+                <div className="flex-1">
+                  <SearchInput
+                    value={customerSearch}
+                    onChange={setCustomerSearch}
+                    placeholder="Search customer by name, phone, or GSTIN..."
+                    className="mb-1.5"
+                  />
+                  <Select
+                    label="Customer"
+                    required
+                    value={customerId}
+                    onChange={(e) => handleCustomerChange(e.target.value)}
+                  >
+                    <option value="">
+                      {filteredCustomersForSelect.length === 0
+                        ? 'No matching customers — click Add New Customer'
+                        : 'Select customer...'}
+                    </option>
+                    {filteredCustomersForSelect.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} {c.phone ? `• ${c.phone}` : ''}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="md"
+                  icon={<UserPlus className="h-4 w-4 text-olive-primary" />}
+                  onClick={openQuickCustomerModal}
+                  title="Add New Customer"
+                >
+                  Add New Customer
+                </Button>
+              </div>
             </div>
+
             <Input
               label="Invoice Date"
               type="date"
@@ -509,30 +716,67 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
               value={invoiceDate}
               onChange={(e) => setInvoiceDate(e.target.value)}
             />
+
             <Input
-              label="Due Date (Optional)"
+              label="Due Date"
               type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
             />
+
             <Select
-              label="Supply Type (GST Mode)"
+              label="GST Supply Type"
               value={supplyTypeOverride}
               onChange={(e) => setSupplyTypeOverride(e.target.value as SupplyType)}
             >
-              <option value="INTRA_STATE">Intra-State (CGST + SGST)</option>
+              <option value="INTRA_STATE">Intra-State (CGST+SGST)</option>
               <option value="INTER_STATE">Inter-State (IGST)</option>
             </Select>
           </div>
 
-          <div className="overflow-x-auto rounded-lg border border-slate-200">
+          {/* Quick Product Search & Add */}
+          <div className="relative">
+            <SearchInput
+              value={productSearch}
+              onChange={setProductSearch}
+              placeholder="Quick add product: type product name or code..."
+            />
+            {filteredQuickProducts.length > 0 && (
+              <div className="absolute left-0 right-0 top-10 z-20 rounded-[10px] border border-olive-border bg-white shadow-lg">
+                {filteredQuickProducts.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => addProductLine(p)}
+                    className="flex w-full items-center justify-between border-b border-olive-border/50 px-4 py-2 text-left text-xs last:border-b-0 hover:bg-olive-pale"
+                  >
+                    <div>
+                      <span className="font-semibold text-olive-dark">{p.name}</span>
+                      <span className="ml-2 font-mono text-olive-muted">{p.sku}</span>
+                    </div>
+                    <div className="flex items-center gap-4 tabular-nums">
+                      <span className="text-olive-muted">
+                        Stock: {formatQty(p.stockMilli, p.unit)}
+                      </span>
+                      <span className="font-semibold text-olive-primary">
+                        {formatINR(p.sellingPricePaise)} / {p.unit}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Items Table */}
+          <div className="overflow-x-auto rounded-[10px] border border-olive-border">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 font-semibold uppercase text-slate-500">
+              <thead className="border-b border-olive-border bg-olive-pale/70 font-semibold uppercase text-olive-muted">
                 <tr>
-                  <th className="px-3 py-2.5">Product (Stock)</th>
+                  <th className="px-3 py-2.5">Product</th>
                   <th className="w-24 px-2 py-2.5">Qty</th>
                   <th className="w-28 px-2 py-2.5">Rate (₹)</th>
-                  <th className="w-20 px-2 py-2.5">Disc %</th>
+                  {canApplyDiscount && <th className="w-20 px-2 py-2.5">Disc %</th>}
                   <th className="w-24 px-2 py-2.5">GST %</th>
                   <th className="w-24 px-2 py-2.5 text-right">Taxable</th>
                   <th className="w-24 px-2 py-2.5 text-right">Tax</th>
@@ -540,11 +784,14 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                   <th className="w-10 px-2 py-2.5" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-olive-border/60">
                 {lines.map((line, idx) => {
                   const prod = productMap.get(line.productId);
                   const calc = computedLines[idx];
-                  const exceedsStock = prod ? qtyToMilli(line.qtyStr || '0') > prod.stockMilli : false;
+                  const exceedsStock =
+                    !settings?.allowNegativeStock && prod
+                      ? qtyToMilli(line.qtyStr || '0') > prod.stockMilli
+                      : false;
                   return (
                     <tr key={idx}>
                       <td className="px-3 py-2">
@@ -565,17 +812,17 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                               ),
                             );
                           }}
-                          className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                          className="w-full rounded-[6px] border border-olive-border bg-white px-2 py-1.5 text-xs text-olive-ink"
                         >
                           {products.map((p) => (
                             <option key={p.id} value={p.id}>
-                              {p.name} ({p.sku}) — Avail: {formatQty(p.stockMilli, p.unit)}
+                              {p.name} ({p.sku}) — {formatQty(p.stockMilli, p.unit)}
                             </option>
                           ))}
                         </select>
                         {exceedsStock && (
-                          <p className="mt-0.5 text-[10px] font-medium text-rose-600">
-                            Exceeds available stock ({formatQty(prod?.stockMilli ?? 0, prod?.unit)})
+                          <p className="mt-0.5 text-[10px] font-medium text-olive-error">
+                            Only {formatQty(prod?.stockMilli ?? 0, prod?.unit)} available
                           </p>
                         )}
                       </td>
@@ -587,10 +834,12 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                           value={line.qtyStr}
                           onChange={(e) =>
                             setLines((prev) =>
-                              prev.map((row, i) => (i === idx ? { ...row, qtyStr: e.target.value } : row)),
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, qtyStr: e.target.value } : row,
+                              ),
                             )
                           }
-                          className="w-full rounded border border-slate-300 px-2 py-1.5 text-right tabular-nums"
+                          className="w-full rounded-[6px] border border-olive-border px-2 py-1.5 text-right tabular-nums"
                         />
                       </td>
                       <td className="px-2 py-2">
@@ -606,26 +855,28 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                               ),
                             )
                           }
-                          className="w-full rounded border border-slate-300 px-2 py-1.5 text-right tabular-nums"
+                          className="w-full rounded-[6px] border border-olive-border px-2 py-1.5 text-right tabular-nums"
                         />
                       </td>
-                      <td className="px-2 py-2">
-                        <input
-                          type="number"
-                          step="0.1"
-                          min="0"
-                          max="100"
-                          value={line.discountPctStr}
-                          onChange={(e) =>
-                            setLines((prev) =>
-                              prev.map((row, i) =>
-                                i === idx ? { ...row, discountPctStr: e.target.value } : row,
-                              ),
-                            )
-                          }
-                          className="w-full rounded border border-slate-300 px-2 py-1.5 text-right tabular-nums"
-                        />
-                      </td>
+                      {canApplyDiscount && (
+                        <td className="px-2 py-2">
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            max="100"
+                            value={line.discountPctStr}
+                            onChange={(e) =>
+                              setLines((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, discountPctStr: e.target.value } : row,
+                                ),
+                              )
+                            }
+                            className="w-full rounded-[6px] border border-olive-border px-2 py-1.5 text-right tabular-nums"
+                          />
+                        </td>
+                      )}
                       <td className="px-2 py-2">
                         <select
                           value={line.gstBps}
@@ -636,7 +887,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                               ),
                             )
                           }
-                          className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                          className="w-full rounded-[6px] border border-olive-border bg-white px-2 py-1.5"
                         >
                           {GST_RATE_SLABS.map((g) => (
                             <option key={g.bps} value={g.bps}>
@@ -645,13 +896,13 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                           ))}
                         </select>
                       </td>
-                      <td className="px-2 py-2 text-right tabular-nums text-slate-600">
+                      <td className="px-2 py-2 text-right tabular-nums text-olive-muted">
                         {formatINR(calc.taxablePaise)}
                       </td>
-                      <td className="px-2 py-2 text-right tabular-nums text-slate-600">
+                      <td className="px-2 py-2 text-right tabular-nums text-olive-muted">
                         {formatINR(calc.totalTaxPaise)}
                       </td>
-                      <td className="px-3 py-2 text-right font-semibold tabular-nums text-slate-900">
+                      <td className="px-3 py-2 text-right font-semibold tabular-nums text-olive-dark">
                         {formatINR(calc.lineTotalPaise)}
                       </td>
                       <td className="px-2 py-2 text-center">
@@ -659,7 +910,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                           <button
                             type="button"
                             onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
-                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            className="rounded p-1 text-olive-muted hover:bg-[#FBEEEC] hover:text-olive-error"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -670,71 +921,86 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                 })}
               </tbody>
             </table>
-            <div className="border-t border-slate-100 bg-slate-50 px-3 py-2">
+            <div className="border-t border-olive-border bg-olive-pale/50 px-3 py-2">
               <Button
                 variant="outline"
                 size="sm"
                 icon={<Plus className="h-3.5 w-3.5" />}
                 onClick={() => {
                   const first = products.find((p) => p.stockMilli > 0) ?? products[0];
-                  if (!first) return;
-                  setLines((prev) => [
-                    ...prev,
-                    {
-                      productId: first.id,
-                      qtyStr: '1',
-                      unitPriceStr: paiseToDecimalString(first.sellingPricePaise),
-                      discountPctStr: '0',
-                      gstBps: first.gstBps,
-                    },
-                  ]);
+                  if (first) addProductLine(first);
                 }}
               >
-                Add Product Line
+                Add Line
               </Button>
             </div>
           </div>
 
+          {/* Payment Status + Totals */}
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
-              <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-3 rounded-[10px] border border-olive-border bg-olive-pale/40 p-4">
+              <div className={`grid gap-3 ${canApplyDiscount ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                {canApplyDiscount && (
+                  <Input
+                    label="Extra Bill Discount (₹)"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={extraDiscountStr}
+                    onChange={(e) => setExtraDiscountStr(e.target.value)}
+                  />
+                )}
                 <Input
-                  label="Extra Invoice Discount (₹)"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={extraDiscountStr}
-                  onChange={(e) => setExtraDiscountStr(e.target.value)}
-                />
-                <Input
-                  label="Notes / Vehicle / E-Way Ref"
+                  label="Notes (Optional)"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Delivery note / remarks..."
                 />
               </div>
 
-              <label className="inline-flex cursor-pointer items-center gap-2 pt-1 text-xs font-semibold text-slate-800">
-                <input
-                  type="checkbox"
-                  checked={payNow}
-                  onChange={(e) => {
-                    setPayNow(e.target.checked);
-                    if (e.target.checked) {
-                      setPayAmountStr(paiseToDecimalString(docTotals.grandTotalPaise));
-                    }
-                  }}
-                  className="h-4 w-4 rounded border-slate-300 text-brand-600"
-                />
-                Record Immediate Customer Payment
-              </label>
+              <div>
+                <p className="mb-1.5 text-xs font-medium text-olive-ink">Payment Status</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { key: 'PAID', label: 'Paid in Full' },
+                      { key: 'PARTIAL', label: 'Partial Pay' },
+                      { key: 'UNPAID', label: 'Credit (Unpaid)' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => {
+                        setPaymentChoice(opt.key);
+                        if (opt.key === 'PARTIAL' && !payAmountStr) {
+                          setPayAmountStr('');
+                        }
+                      }}
+                      className={`rounded-[8px] border px-2.5 py-2 text-xs font-semibold transition ${
+                        paymentChoice === opt.key
+                          ? 'border-olive-primary bg-olive-light text-olive-dark'
+                          : 'border-olive-border bg-white text-olive-muted hover:bg-olive-pale'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-              {payNow && (
-                <div className="grid grid-cols-3 gap-2.5">
+              {paymentChoice !== 'UNPAID' && (
+                <div className="grid grid-cols-3 gap-2.5 pt-1">
                   <Input
-                    label="Received (₹)"
+                    label="Amount Paid (₹)"
                     type="number"
                     step="0.01"
-                    value={payAmountStr}
+                    disabled={paymentChoice === 'PAID'}
+                    value={
+                      paymentChoice === 'PAID'
+                        ? paiseToDecimalString(docTotals.grandTotalPaise)
+                        : payAmountStr
+                    }
                     onChange={(e) => setPayAmountStr(e.target.value)}
                   />
                   <Select
@@ -749,64 +1015,193 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                     ))}
                   </Select>
                   <Input
-                    label="Ref / UTR"
+                    label="Ref / UTR #"
                     value={payRef}
                     onChange={(e) => setPayRef(e.target.value)}
+                    placeholder="Optional"
                   />
                 </div>
               )}
             </div>
 
-            <div className="space-y-1.5 rounded-lg border border-slate-200 bg-white p-4 text-xs">
-              <div className="flex justify-between text-slate-600">
-                <span>Gross Subtotal</span>
+            <div className="space-y-1.5 rounded-[10px] border border-olive-border bg-white p-4 text-xs">
+              <div className="flex justify-between text-olive-muted">
+                <span>Subtotal</span>
                 <span className="tabular-nums">{formatINR(docTotals.subtotalPaise)}</span>
               </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Total Discount</span>
-                <span className="tabular-nums">-{formatINR(docTotals.discountPaise)}</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
+              {(canApplyDiscount || docTotals.discountPaise > 0) && (
+                <div className="flex justify-between text-olive-muted">
+                  <span>Discount</span>
+                  <span className="tabular-nums">-{formatINR(docTotals.discountPaise)}</span>
+                </div>
+              )}
+              <div className="flex justify-between text-olive-muted">
                 <span>Taxable Value</span>
                 <span className="tabular-nums">{formatINR(docTotals.taxablePaise)}</span>
               </div>
               {supplyTypeOverride === 'INTER_STATE' ? (
-                <div className="flex justify-between text-slate-600">
+                <div className="flex justify-between text-olive-muted">
                   <span>IGST</span>
                   <span className="tabular-nums">{formatINR(docTotals.igstPaise)}</span>
                 </div>
               ) : (
                 <>
-                  <div className="flex justify-between text-slate-600">
+                  <div className="flex justify-between text-olive-muted">
                     <span>CGST</span>
                     <span className="tabular-nums">{formatINR(docTotals.cgstPaise)}</span>
                   </div>
-                  <div className="flex justify-between text-slate-600">
+                  <div className="flex justify-between text-olive-muted">
                     <span>SGST</span>
                     <span className="tabular-nums">{formatINR(docTotals.sgstPaise)}</span>
                   </div>
                 </>
               )}
-              <div className="flex justify-between text-slate-500">
+              <div className="flex justify-between text-olive-muted">
                 <span>Round Off</span>
                 <span className="tabular-nums">{formatINR(docTotals.roundOffPaise)}</span>
               </div>
-              <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-brand-700">
+              <div className="flex justify-between border-t border-olive-border pt-2 text-base font-bold text-olive-dark">
                 <span>Grand Total</span>
-                <span className="tabular-nums">{formatINR(docTotals.grandTotalPaise)}</span>
+                <span className="tabular-nums text-olive-primary">
+                  {formatINR(docTotals.grandTotalPaise)}
+                </span>
               </div>
-              <p className="pt-1 text-[11px] text-slate-500">{amountInWordsINR(docTotals.grandTotalPaise)}</p>
+              <div className="flex justify-between text-xs font-medium text-olive-muted">
+                <span>Balance Due</span>
+                <span className="tabular-nums text-olive-warning">
+                  {formatINR(balanceDuePaise)}
+                </span>
+              </div>
+              <p className="pt-1 text-[11px] text-olive-muted">
+                {amountInWordsINR(docTotals.grandTotalPaise)}
+              </p>
             </div>
           </div>
         </div>
       </Modal>
 
-      {/* Invoice Preview Modal */}
+      {/* Quick Add Customer Modal */}
+      <Modal
+        open={quickCustOpen}
+        onClose={() => {
+          if (!quickCustSaving) {
+            setQuickCustError(null);
+            setQuickCustOpen(false);
+          }
+        }}
+        title="Add New Customer"
+        subtitle="Customer will be saved and selected automatically on your current invoice"
+        maxWidthClass="max-w-xl"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setQuickCustError(null);
+                setQuickCustOpen(false);
+              }}
+              disabled={quickCustSaving}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" form="quick-customer-form" loading={quickCustSaving}>
+              Save &amp; Select Customer
+            </Button>
+          </>
+        }
+      >
+        <form id="quick-customer-form" onSubmit={handleQuickCreateCustomer} className="space-y-3">
+          {quickCustError && (
+            <div
+              role="alert"
+              className="rounded-[8px] border border-olive-error/30 bg-[#FBEEEC] px-3 py-2 text-xs font-medium text-olive-error"
+            >
+              {quickCustError}
+            </div>
+          )}
+          <Input
+            label="Customer Name"
+            required
+            value={quickCustName}
+            onChange={(e) => setQuickCustName(e.target.value)}
+            placeholder="e.g. Anand Bakery Supplies"
+            autoFocus
+            disabled={quickCustSaving}
+          />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Input
+              label="Mobile Number"
+              value={quickCustPhone}
+              onChange={(e) => setQuickCustPhone(e.target.value)}
+              placeholder="e.g. 9876543210"
+              disabled={quickCustSaving}
+            />
+            <Input
+              label="Email (Optional)"
+              type="email"
+              value={quickCustEmail}
+              onChange={(e) => setQuickCustEmail(e.target.value)}
+              placeholder="billing@customer.com"
+              disabled={quickCustSaving}
+            />
+          </div>
+          <Input
+            label="Billing Address"
+            value={quickCustAddress}
+            onChange={(e) => setQuickCustAddress(e.target.value)}
+            placeholder="Street, area, city"
+            disabled={quickCustSaving}
+          />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Input
+              label="GSTIN (Optional)"
+              value={quickCustGstin}
+              maxLength={15}
+              className="font-mono uppercase"
+              placeholder="33ABCDE1234F1Z5"
+              disabled={quickCustSaving}
+              onChange={(e) => {
+                const g = e.target.value.toUpperCase();
+                setQuickCustGstin(g);
+                const code = extractStateCodeFromGstin(g);
+                if (code) setQuickCustStateCode(code);
+              }}
+            />
+            <Select
+              label="State"
+              value={quickCustStateCode}
+              onChange={(e) => setQuickCustStateCode(e.target.value)}
+              disabled={quickCustSaving}
+            >
+              {INDIAN_STATES.map((s) => (
+                <option key={s.code} value={s.code}>
+                  {s.code} — {s.name}
+                </option>
+              ))}
+            </Select>
+            <Input
+              label="Opening Balance (₹)"
+              type="number"
+              step="0.01"
+              min="0"
+              value={quickCustOpeningStr}
+              onChange={(e) => setQuickCustOpeningStr(e.target.value)}
+              disabled={quickCustSaving}
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Invoice Preview Modal with GARUDA PACKS Olive-Green Branding */}
       <Modal
         open={!!previewInvoice}
         onClose={() => setPreviewInvoice(null)}
-        title={`Tax Invoice ${previewInvoice?.invoiceNumber ?? ''}`}
-        subtitle={previewInvoice ? `${previewInvoice.customerName} • ${previewInvoice.invoiceDate.slice(0, 10)}` : ''}
+        title={`Invoice ${previewInvoice?.invoiceNumber ?? ''}`}
+        subtitle={
+          previewInvoice
+            ? `${previewInvoice.customerName} • ${previewInvoice.invoiceDate.slice(0, 10)}`
+            : ''
+        }
         maxWidthClass="max-w-4xl"
         footer={
           previewInvoice && (
@@ -819,7 +1214,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                 icon={<FileDown className="h-4 w-4" />}
                 onClick={() => handleExportPdf(previewInvoice.id)}
               >
-                Export A4 PDF
+                Download PDF
               </Button>
               <Button
                 icon={<Printer className="h-4 w-4" />}
@@ -832,49 +1227,59 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
         }
       >
         {previewInvoice && (
-          <div className="space-y-4 rounded-lg border border-slate-200 bg-white p-5 text-xs">
-            <div className="flex items-start justify-between border-b border-slate-200 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  {previewInvoice.businessNameSnapshot || settings?.businessName}
-                </h3>
-                <p className="text-slate-600">{previewInvoice.businessAddressSnapshot}</p>
-                <p className="font-mono text-slate-700">
-                  GSTIN: {previewInvoice.businessGstinSnapshot || 'Unregistered'}
-                </p>
+          <div className="space-y-4 rounded-[10px] border border-olive-primary/50 bg-white p-5 text-xs">
+            <div className="flex items-start justify-between border-b border-olive-border pb-3">
+              <div className="flex items-start gap-3">
+                <GarudaLogo logoDataUrl={settings?.logoDataUrl} showText={false} />
+                <div>
+                  <h3 className="text-base font-bold text-olive-dark">
+                    {previewInvoice.businessNameSnapshot || settings?.businessName || 'GARUDA PACKS'}
+                  </h3>
+                  <p className="text-olive-muted">{previewInvoice.businessAddressSnapshot}</p>
+                  <p className="font-mono text-olive-ink">
+                    GSTIN: {previewInvoice.businessGstinSnapshot || 'Unregistered'}
+                  </p>
+                </div>
               </div>
               <div className="text-right">
-                <p className="text-sm font-bold text-brand-700">TAX INVOICE</p>
-                <p className="font-mono font-semibold">{previewInvoice.invoiceNumber}</p>
-                <p className="text-slate-500">Date: {previewInvoice.invoiceDate.slice(0, 10)}</p>
+                <p className="text-sm font-bold tracking-wide text-olive-primary">TAX INVOICE</p>
+                <p className="font-mono font-semibold text-olive-dark">
+                  {previewInvoice.invoiceNumber}
+                </p>
+                <p className="text-olive-muted">
+                  Date: {previewInvoice.invoiceDate.slice(0, 10)}
+                </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 rounded-lg bg-slate-50 p-3">
+            <div className="grid grid-cols-2 gap-4 rounded-[8px] border border-olive-border bg-olive-pale/50 p-3">
               <div>
-                <p className="text-[10px] font-semibold uppercase text-slate-500">Billed To</p>
-                <p className="font-semibold text-slate-900">{previewInvoice.customerName}</p>
-                <p className="text-slate-600">{previewInvoice.customerAddress || '—'}</p>
-                <p className="font-mono text-slate-600">
+                <p className="text-[10px] font-semibold uppercase text-olive-primary">Billed To</p>
+                <p className="font-semibold text-olive-dark">{previewInvoice.customerName}</p>
+                <p className="text-olive-muted">{previewInvoice.customerAddress || '—'}</p>
+                <p className="font-mono text-olive-muted">
                   GSTIN: {previewInvoice.customerGstin || 'Unregistered'}
                 </p>
               </div>
               <div className="text-right">
-                <p className="text-[10px] font-semibold uppercase text-slate-500">Payment Summary</p>
-                <p>Status: <strong>{previewInvoice.paymentStatus}</strong></p>
-                <p>Paid: {formatINR(previewInvoice.paidPaise)}</p>
-                <p className="font-semibold text-amber-700">
-                  Balance: {formatINR(previewInvoice.balancePaise)}
+                <p className="text-[10px] font-semibold uppercase text-olive-primary">
+                  Payment Summary
+                </p>
+                <p>
+                  Status: <strong>{previewInvoice.paymentStatus}</strong>
+                </p>
+                <p>Amount Paid: {formatINR(previewInvoice.paidPaise)}</p>
+                <p className="font-semibold text-olive-warning">
+                  Balance Due: {formatINR(previewInvoice.balancePaise)}
                 </p>
               </div>
             </div>
 
             <table className="w-full border-collapse text-left text-xs">
-              <thead className="border-y border-slate-200 bg-slate-50 text-slate-600">
+              <thead className="border-y border-olive-border bg-olive-pale text-olive-dark">
                 <tr>
                   <th className="px-2 py-2">#</th>
                   <th className="px-2 py-2">Product</th>
-                  <th className="px-2 py-2">HSN</th>
                   <th className="px-2 py-2 text-right">Qty</th>
                   <th className="px-2 py-2 text-right">Rate</th>
                   <th className="px-2 py-2 text-right">Taxable</th>
@@ -882,21 +1287,24 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                   <th className="px-2 py-2 text-right">Total</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-olive-border/60">
                 {previewInvoice.items.map((item, i) => (
                   <tr key={item.id}>
                     <td className="px-2 py-2">{i + 1}</td>
-                    <td className="px-2 py-2 font-medium">{item.productName}</td>
-                    <td className="px-2 py-2 font-mono">{item.hsnCode || '—'}</td>
+                    <td className="px-2 py-2 font-medium text-olive-ink">{item.productName}</td>
                     <td className="px-2 py-2 text-right tabular-nums">
                       {formatQty(item.qtyMilli, item.unit)}
                     </td>
-                    <td className="px-2 py-2 text-right tabular-nums">{formatINR(item.unitPricePaise)}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{formatINR(item.taxablePaise)}</td>
+                    <td className="px-2 py-2 text-right tabular-nums">
+                      {formatINR(item.unitPricePaise)}
+                    </td>
+                    <td className="px-2 py-2 text-right tabular-nums">
+                      {formatINR(item.taxablePaise)}
+                    </td>
                     <td className="px-2 py-2 text-right tabular-nums">
                       {formatGstRate(item.gstBps)} ({formatINR(item.totalTaxPaise)})
                     </td>
-                    <td className="px-2 py-2 text-right font-semibold tabular-nums">
+                    <td className="px-2 py-2 text-right font-semibold tabular-nums text-olive-dark">
                       {formatINR(item.lineTotalPaise)}
                     </td>
                   </tr>
@@ -904,8 +1312,8 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
               </tbody>
             </table>
 
-            <div className="flex items-end justify-between border-t border-slate-200 pt-3">
-              <p className="max-w-md text-slate-600">
+            <div className="flex items-end justify-between border-t border-olive-border pt-3">
+              <p className="max-w-md text-olive-muted">
                 <strong>In Words:</strong> {amountInWordsINR(previewInvoice.grandTotalPaise)}
               </p>
               <div className="w-60 space-y-1 text-right">
@@ -918,7 +1326,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ openNewOnMount, onCons
                     <p>SGST: {formatINR(previewInvoice.sgstPaise)}</p>
                   </>
                 )}
-                <p className="text-sm font-bold text-slate-900">
+                <p className="text-sm font-bold text-olive-primary">
                   Grand Total: {formatINR(previewInvoice.grandTotalPaise)}
                 </p>
               </div>

@@ -2,92 +2,62 @@ import React from 'react';
 import {
   BarChart3,
   Boxes,
-  Building2,
   CreditCard,
-  DatabaseBackup,
   FilePlus2,
-  FileSpreadsheet,
-  FolderTree,
   HardDrive,
   LayoutDashboard,
+  LogOut,
   Package,
   Receipt,
   Settings,
+  ShieldCheck,
   ShoppingBag,
-  Truck,
+  UserCog,
   Users,
-  Wallet,
 } from 'lucide-react';
+import { hasPermission, Permission } from '@shared/constants/permissions';
+import { AuthUserDTO } from '@shared/types/api';
+import { GarudaLogo } from '../common/GarudaLogo';
 
 export type NavKey =
   | 'dashboard'
+  | 'products'
+  | 'customers'
   | 'billing'
   | 'purchases'
-  | 'products'
-  | 'categories'
-  | 'inventory'
-  | 'customers'
-  | 'suppliers'
+  | 'stock'
   | 'payments'
-  | 'expenses'
   | 'reports'
-  | 'settings'
-  | 'backup';
+  | 'employees'
+  | 'settings';
 
-interface NavGroup {
+export const NAV_ITEMS: Array<{
+  key: NavKey;
   label: string;
-  items: Array<{
-    key: NavKey;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }>;
-}
-
-const NAV_GROUPS: NavGroup[] = [
-  {
-    label: 'Overview',
-    items: [{ key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }],
-  },
-  {
-    label: 'Transactions',
-    items: [
-      { key: 'billing', label: 'Sales & Billing', icon: Receipt },
-      { key: 'purchases', label: 'Purchases', icon: ShoppingBag },
-      { key: 'payments', label: 'Payments', icon: CreditCard },
-      { key: 'expenses', label: 'Expenses', icon: Wallet },
-    ],
-  },
-  {
-    label: 'Catalogue & Stock',
-    items: [
-      { key: 'products', label: 'Products', icon: Package },
-      { key: 'categories', label: 'Categories', icon: FolderTree },
-      { key: 'inventory', label: 'Inventory', icon: Boxes },
-    ],
-  },
-  {
-    label: 'Parties',
-    items: [
-      { key: 'customers', label: 'Customers', icon: Users },
-      { key: 'suppliers', label: 'Suppliers', icon: Truck },
-    ],
-  },
-  {
-    label: 'Analytics & System',
-    items: [
-      { key: 'reports', label: 'Reports & GST', icon: BarChart3 },
-      { key: 'settings', label: 'Business Settings', icon: Settings },
-      { key: 'backup', label: 'Backup & Restore', icon: DatabaseBackup },
-    ],
-  },
+  permission: Permission;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { key: 'dashboard', label: 'Dashboard', permission: 'dashboard.view', icon: LayoutDashboard },
+  { key: 'products', label: 'Products', permission: 'products.view', icon: Package },
+  { key: 'customers', label: 'Customers', permission: 'customers.view', icon: Users },
+  { key: 'billing', label: 'Sales & Billing', permission: 'billing.view', icon: Receipt },
+  { key: 'purchases', label: 'Purchases', permission: 'purchases.view', icon: ShoppingBag },
+  { key: 'stock', label: 'Stock', permission: 'stock.view', icon: Boxes },
+  { key: 'payments', label: 'Payments', permission: 'payments.view', icon: CreditCard },
+  { key: 'reports', label: 'Reports', permission: 'reports.view', icon: BarChart3 },
+  { key: 'employees', label: 'Employees', permission: 'employees.manage', icon: UserCog },
+  { key: 'settings', label: 'Settings', permission: 'settings.manage', icon: Settings },
 ];
 
 interface AppShellProps {
   activeNav: NavKey;
   onNavigate: (key: NavKey) => void;
   onQuickNewInvoice: () => void;
+  onLogout: () => void;
+  currentUser: AuthUserDTO;
   businessName: string;
   businessGstin?: string;
+  logoDataUrl?: string;
   children: React.ReactNode;
 }
 
@@ -95,95 +65,110 @@ export const AppShell: React.FC<AppShellProps> = ({
   activeNav,
   onNavigate,
   onQuickNewInvoice,
+  onLogout,
+  currentUser,
   businessName,
   businessGstin,
+  logoDataUrl,
   children,
 }) => {
-  const activeItem = NAV_GROUPS.flatMap((g) => g.items).find((i) => i.key === activeNav);
+  const visibleItems = NAV_ITEMS.filter((item) => hasPermission(currentUser.role, item.permission));
+  const activeItem = visibleItems.find((i) => i.key === activeNav);
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900">
-      {/* Sidebar */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-800 bg-slate-900 text-slate-200">
-        <div className="flex items-center gap-3 border-b border-slate-800 px-4 py-4">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-white shadow-sm">
-            <Building2 className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-bold tracking-tight text-white">VyaparDesk</p>
-            <p className="truncate text-[11px] text-slate-400">Wholesale Billing ERP</p>
-          </div>
+    <div className="flex h-screen w-screen overflow-hidden bg-olive-bg text-olive-ink">
+      {/* Compact Olive Sidebar */}
+      <aside className="flex w-56 shrink-0 flex-col border-r border-olive-border bg-white">
+        <div className="border-b border-olive-border px-4 py-3.5">
+          <GarudaLogo logoDataUrl={logoDataUrl} subtitle="Wholesale Billing" />
         </div>
 
-        <div className="px-3 pt-3">
+        <div className="px-3 pt-3 pb-1">
           <button
             type="button"
             onClick={onQuickNewInvoice}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-brand-500"
+            className="flex w-full items-center justify-center gap-2 rounded-[10px] bg-olive-primary px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-olive-deep"
           >
             <FilePlus2 className="h-4 w-4" />
-            New GST Invoice
+            New Bill
           </button>
         </div>
 
-        <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.label}>
-              <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                {group.label}
-              </p>
-              <div className="space-y-0.5">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeNav === item.key;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => onNavigate(item.key)}
-                      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition ${
-                        active
-                          ? 'bg-slate-800 text-white shadow-sm'
-                          : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
-                      }`}
-                    >
-                      <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-brand-400' : 'text-slate-400'}`} />
-                      <span className="truncate">{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
+        <nav className="flex-1 space-y-0.5 overflow-y-auto px-2.5 py-2.5">
+          {visibleItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeNav === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => onNavigate(item.key)}
+                className={`flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-[13px] font-medium transition ${
+                  active
+                    ? 'bg-olive-light font-semibold text-olive-dark'
+                    : 'text-olive-ink/80 hover:bg-olive-pale hover:text-olive-dark'
+                }`}
+              >
+                <Icon
+                  className={`h-4 w-4 shrink-0 ${
+                    active ? 'text-olive-primary' : 'text-olive-muted'
+                  }`}
+                />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
         </nav>
 
-        <div className="border-t border-slate-800 px-4 py-3 text-[11px] text-slate-400">
-          <div className="flex items-center gap-1.5 font-medium text-emerald-400">
-            <HardDrive className="h-3.5 w-3.5" />
-            <span>Offline Local SQLite</span>
+        <div className="border-t border-olive-border bg-olive-pale/50 px-4 py-3 text-[11px] text-olive-muted">
+          <div className="flex items-center gap-1.5 font-medium text-olive-success">
+            <HardDrive className="h-3.5 w-3.5 shrink-0" />
+            <span>Offline Local Storage</span>
           </div>
-          <p className="mt-1 truncate text-slate-400" title={businessName}>
-            {businessName}
+          <p className="mt-1 truncate font-medium text-olive-dark" title={businessName}>
+            {businessName || 'GARUDA PACKS'}
           </p>
           {businessGstin && (
-            <p className="truncate font-mono text-[10px] text-slate-500">GSTIN: {businessGstin}</p>
+            <p className="truncate font-mono text-[10px] text-olive-muted">
+              GSTIN: {businessGstin}
+            </p>
           )}
         </div>
       </aside>
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-6">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-olive-border bg-white px-6">
           <div className="flex items-center gap-2.5">
-            {activeItem && <activeItem.icon className="h-4 w-4 text-brand-600" />}
-            <h1 className="text-base font-semibold text-slate-900">{activeItem?.label ?? 'VyaparDesk'}</h1>
+            {activeItem && <activeItem.icon className="h-4 w-4 text-olive-primary" />}
+            <h1 className="text-base font-semibold text-olive-dark">
+              {activeItem?.label ?? 'GARUDA PACKS'}
+            </h1>
           </div>
 
-          <div className="flex items-center gap-3 text-xs text-slate-500">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-medium text-emerald-700">
-              <FileSpreadsheet className="h-3.5 w-3.5" />
-              GST Ready
-            </span>
+          <div className="flex items-center gap-2.5 text-xs">
+            <div className="flex items-center gap-2 rounded-full border border-olive-border bg-olive-pale px-3 py-1">
+              <ShieldCheck className="h-3.5 w-3.5 text-olive-primary" />
+              <span className="font-semibold text-olive-dark">{currentUser.displayName}</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                  currentUser.role === 'ADMIN'
+                    ? 'bg-olive-primary text-white'
+                    : 'bg-white text-olive-deep border border-olive-border'
+                }`}
+              >
+                {currentUser.role}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Sign Out"
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-olive-border bg-white px-2.5 py-1.5 text-xs font-medium text-olive-dark transition hover:bg-olive-pale"
+            >
+              <LogOut className="h-3.5 w-3.5 text-olive-muted" />
+              <span>Logout</span>
+            </button>
           </div>
         </header>
 

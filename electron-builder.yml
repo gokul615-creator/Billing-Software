@@ -1,6 +1,6 @@
-appId: com.vyapardesk.wholesale.billing
-productName: VyaparDesk Wholesale Billing
-copyright: Copyright © 2026 VyaparDesk
+appId: com.garudapacks.wholesale.billing
+productName: GARUDA PACKS
+copyright: Copyright © 2026 GARUDA PACKS
 
 directories:
   output: release
@@ -28,7 +28,7 @@ win:
     - target: nsis
       arch:
         - x64
-  artifactName: "WholesaleBilling-Setup.${ext}"
+  artifactName: "GarudaPacks-Setup.${ext}"
 
 nsis:
   oneClick: false
@@ -36,4 +36,4 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Wholesale Billing Software
+  shortcutName: GARUDA PACKS

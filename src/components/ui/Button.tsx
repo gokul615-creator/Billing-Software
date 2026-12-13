@@ -11,18 +11,24 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: 'bg-brand-600 text-white hover:bg-brand-700 shadow-sm border border-transparent focus:ring-brand-500',
-  secondary: 'bg-slate-800 text-white hover:bg-slate-900 shadow-sm border border-transparent focus:ring-slate-500',
-  outline: 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-300 shadow-sm focus:ring-brand-500',
-  danger: 'bg-rose-600 text-white hover:bg-rose-700 shadow-sm border border-transparent focus:ring-rose-500',
-  success: 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm border border-transparent focus:ring-emerald-500',
-  ghost: 'bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-transparent focus:ring-slate-400',
+  primary:
+    'bg-olive-primary text-white hover:bg-olive-deep shadow-sm border border-transparent focus:ring-olive-primary',
+  secondary:
+    'bg-olive-dark text-white hover:bg-olive-ink shadow-sm border border-transparent focus:ring-olive-dark',
+  outline:
+    'bg-white text-olive-ink hover:bg-olive-pale border border-olive-border shadow-sm focus:ring-olive-primary',
+  danger:
+    'bg-olive-error text-white hover:opacity-90 shadow-sm border border-transparent focus:ring-olive-error',
+  success:
+    'bg-olive-success text-white hover:bg-olive-deep shadow-sm border border-transparent focus:ring-olive-success',
+  ghost:
+    'bg-transparent text-olive-muted hover:bg-olive-pale hover:text-olive-dark border border-transparent focus:ring-olive-secondary',
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: 'h-8 px-3 text-xs gap-1.5 rounded-md',
-  md: 'h-9 px-4 text-sm gap-2 rounded-lg',
-  lg: 'h-10 px-5 text-sm gap-2 rounded-lg',
+  sm: 'h-8 px-3 text-xs gap-1.5 rounded-[8px]',
+  md: 'h-9 px-4 text-sm gap-2 rounded-[10px]',
+  lg: 'h-10 px-5 text-sm gap-2 rounded-[10px]',
 };
 
 export const Button: React.FC<ButtonProps> = ({

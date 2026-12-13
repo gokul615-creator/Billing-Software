@@ -34,9 +34,15 @@ function mapCustomer(row: Customer, agg: CustomerAggregates): CustomerDTO {
     totalPaidPaise: agg.totalPaidPaise,
     outstandingPaise,
     invoiceCount: agg.invoiceCount,
+    createdByName: row.createdByName || undefined,
+    updatedByName: row.updatedByName || undefined,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+function normalizePhoneDigits(phone: string): string {
+  return phone.replace(/\D/g, '');
 }
 
 export const customerService = {
@@ -122,22 +128,57 @@ export const customerService = {
     });
   },
 
-  async create(input: {
-    name: string;
-    contactPerson: string;
-    phone: string;
-    email: string;
-    gstin: string;
-    address: string;
-    city: string;
-    stateName: string;
-    stateCode: string;
-    pincode: string;
-    openingBalancePaise: number;
-    creditLimitPaise?: number | null;
-    notes: string;
-  }): Promise<CustomerDTO> {
+  async create(
+    input: {
+      name: string;
+      contactPerson: string;
+      phone: string;
+      email: string;
+      gstin: string;
+      address: string;
+      city: string;
+      stateName: string;
+      stateCode: string;
+      pincode: string;
+      openingBalancePaise: number;
+      creditLimitPaise?: number | null;
+      notes: string;
+    },
+    actor?: { id: number; name: string },
+  ): Promise<CustomerDTO> {
     const db = getDb();
+
+    // Prevent accidental duplicate customer records (by GSTIN, normalized phone, or exact name)
+    const normalizedPhone = normalizePhoneDigits(input.phone);
+    const normalizedGstin = input.gstin.trim().toUpperCase();
+    const existingCustomers = await db.customer.findMany({
+      select: { id: true, name: true, phone: true, gstin: true },
+    });
+
+    for (const existing of existingCustomers) {
+      if (normalizedGstin && existing.gstin.trim().toUpperCase() === normalizedGstin) {
+        throw new AppServiceError(
+          'DUPLICATE_CUSTOMER',
+          `A customer "${existing.name}" with GSTIN ${normalizedGstin} already exists.`,
+        );
+      }
+      if (normalizedPhone.length >= 7 && normalizePhoneDigits(existing.phone) === normalizedPhone) {
+        throw new AppServiceError(
+          'DUPLICATE_CUSTOMER',
+          `A customer "${existing.name}" with phone number ${input.phone.trim()} already exists.`,
+        );
+      }
+      if (
+        existing.name.trim().toLowerCase() === input.name.trim().toLowerCase() &&
+        normalizePhoneDigits(existing.phone) === normalizedPhone
+      ) {
+        throw new AppServiceError(
+          'DUPLICATE_CUSTOMER',
+          `Customer "${existing.name}" already exists.`,
+        );
+      }
+    }
+
     const stateName = input.stateName || getStateNameByCode(input.stateCode);
     const created = await db.customer.create({
       data: {
@@ -145,7 +186,7 @@ export const customerService = {
         contactPerson: input.contactPerson,
         phone: input.phone,
         email: input.email,
-        gstin: input.gstin,
+        gstin: normalizedGstin,
         address: input.address,
         city: input.city,
         stateName,
@@ -157,28 +198,35 @@ export const customerService = {
             ? BigInt(input.creditLimitPaise)
             : null,
         notes: input.notes,
+        createdByUserId: actor?.id ?? null,
+        updatedByUserId: actor?.id ?? null,
+        createdByName: actor?.name ?? '',
+        updatedByName: actor?.name ?? '',
       },
     });
     return mapCustomer(created, { totalSalesPaise: 0, totalPaidPaise: 0, invoiceCount: 0 });
   },
 
-  async update(input: {
-    id: number;
-    name: string;
-    contactPerson: string;
-    phone: string;
-    email: string;
-    gstin: string;
-    address: string;
-    city: string;
-    stateName: string;
-    stateCode: string;
-    pincode: string;
-    openingBalancePaise: number;
-    creditLimitPaise?: number | null;
-    notes: string;
-    isActive?: boolean;
-  }): Promise<CustomerDTO> {
+  async update(
+    input: {
+      id: number;
+      name: string;
+      contactPerson: string;
+      phone: string;
+      email: string;
+      gstin: string;
+      address: string;
+      city: string;
+      stateName: string;
+      stateCode: string;
+      pincode: string;
+      openingBalancePaise: number;
+      creditLimitPaise?: number | null;
+      notes: string;
+      isActive?: boolean;
+    },
+    actor?: { id: number; name: string },
+  ): Promise<CustomerDTO> {
     const db = getDb();
     const existing = await db.customer.findUnique({ where: { id: input.id } });
     if (!existing) {
@@ -206,6 +254,7 @@ export const customerService = {
             : null,
         notes: input.notes,
         ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+        ...(actor ? { updatedByUserId: actor.id, updatedByName: actor.name } : {}),
       },
     });
     return this.getById(input.id);
@@ -215,5 +264,28 @@ export const customerService = {
     const db = getDb();
     await db.customer.update({ where: { id }, data: { isActive } });
     return this.getById(id);
+  },
+
+  async delete(id: number): Promise<{ deleted: boolean }> {
+    const db = getDb();
+    const existing = await db.customer.findUnique({ where: { id } });
+    if (!existing) {
+      throw new AppServiceError('NOT_FOUND', 'Customer not found');
+    }
+
+    const [invoiceCount, paymentCount] = await Promise.all([
+      db.salesInvoice.count({ where: { customerId: id } }),
+      db.payment.count({ where: { customerId: id } }),
+    ]);
+
+    if (invoiceCount > 0 || paymentCount > 0) {
+      throw new AppServiceError(
+        'HAS_TRANSACTIONS',
+        'This customer has existing invoices or payments and cannot be deleted. Deactivate instead.',
+      );
+    }
+
+    await db.customer.delete({ where: { id } });
+    return { deleted: true };
   },
 };
