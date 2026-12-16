@@ -4,21 +4,26 @@ import {
   ArrowDownCircle,
   ArrowUpCircle,
   Boxes,
-  History,
+  PackageCheck,
+  PackageX,
 } from 'lucide-react';
 import { hasPermission } from '@shared/constants/permissions';
 import { AuthUserDTO, ProductDTO, StockMovementDTO } from '@shared/types/api';
 import { formatQty, qtyToMilli } from '@shared/utils/quantity';
 import { SearchInput } from '../components/common/SearchInput';
-import { Badge } from '../components/ui/Badge';
+import { Badge, StatusBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { EmptyState } from '../components/ui/EmptyState';
+import { ErrorState } from '../components/ui/ErrorState';
 import { Input } from '../components/ui/Input';
+import { LoadingState } from '../components/ui/LoadingState';
 import { Modal } from '../components/ui/Modal';
+import { PageHeader } from '../components/ui/PageHeader';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Select } from '../components/ui/Select';
 import { useToast } from '../hooks/useToast';
-import { unwrapApi } from '../lib/api';
+import { formatDateDDMMYYYY, unwrapApi } from '../lib/api';
 
 export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser }) => {
   const canAdjust = hasPermission(currentUser.role, 'stock.adjust');
@@ -29,6 +34,7 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
   const [search, setSearch] = useState('');
   const [lowOnly, setLowOnly] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [adjustModal, setAdjustModal] = useState(false);
   const [adjProductId, setAdjProductId] = useState('');
@@ -39,6 +45,7 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [prods, movs] = await Promise.all([
         unwrapApi(
@@ -53,7 +60,9 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
       setProducts(prods);
       setMovements(movs);
     } catch (err) {
-      toast.error('Failed to load stock', err instanceof Error ? err.message : undefined);
+      const msg = err instanceof Error ? err.message : 'Unable to load stock';
+      setLoadError(msg);
+      toast.error('Failed to load stock', msg);
     } finally {
       setLoading(false);
     }
@@ -64,7 +73,11 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
     return () => clearTimeout(t);
   }, [loadData]);
 
-  const lowStockCount = products.filter((p) => p.stockMilli <= p.minStockMilli).length;
+  const outOfStockCount = products.filter((p) => p.stockMilli <= 0).length;
+  const lowStockOnlyCount = products.filter(
+    (p) => p.stockMilli > 0 && p.stockMilli <= p.minStockMilli,
+  ).length;
+  const healthyStockCount = products.filter((p) => p.stockMilli > p.minStockMilli).length;
 
   const openAdjustment = (direction: 'IN' | 'OUT', product?: ProductDTO) => {
     const target = product ?? products[0];
@@ -108,76 +121,112 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-olive-dark">Stock Management</h2>
-          <p className="text-xs text-olive-muted">
-            {canAdjust
-              ? 'Monitor available quantities, low-stock warnings, Stock IN / OUT, and movement history.'
-              : 'View available quantities, low-stock warnings, and stock movement history.'}
+    <div className="space-y-6">
+      <PageHeader
+        title="Stock Management"
+        subtitle={
+          canAdjust
+            ? 'Monitor low/out-of-stock items, adjust Stock IN / OUT, and audit stock movements.'
+            : 'View available quantities, low-stock warnings, and stock movement history.'
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedControl
+              ariaLabel="Stock views"
+              value={tab}
+              onChange={setTab}
+              options={[
+                { value: 'stock', label: 'Current Stock' },
+                {
+                  value: 'movements',
+                  label: 'Movement History',
+                  badge: movements.length > 0 ? movements.length : undefined,
+                },
+              ]}
+            />
+            {canAdjust && (
+              <>
+                <Button
+                  variant="secondary"
+                  icon={
+                    <ArrowUpCircle
+                      strokeWidth={1.75}
+                      className="h-[18px] w-[18px] text-olive-success"
+                    />
+                  }
+                  onClick={() => openAdjustment('IN')}
+                >
+                  Stock IN
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon={
+                    <ArrowDownCircle
+                      strokeWidth={1.75}
+                      className="h-[18px] w-[18px] text-olive-warning"
+                    />
+                  }
+                  onClick={() => openAdjustment('OUT')}
+                >
+                  Stock OUT
+                </Button>
+              </>
+            )}
+          </div>
+        }
+      />
+
+      {/* Low & Out-of-Stock Summary Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="rounded-[12px] border border-olive-border bg-white p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+              Healthy Stock
+            </span>
+            <PackageCheck strokeWidth={1.75} className="h-[18px] w-[18px] text-olive-success" />
+          </div>
+          <p className="mt-2 text-[24px] font-bold leading-none tabular-nums text-olive-success">
+            {healthyStockCount}
           </p>
         </div>
-        {canAdjust && (
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              icon={<ArrowUpCircle className="h-4 w-4 text-olive-success" />}
-              onClick={() => openAdjustment('IN')}
-            >
-              Stock IN
-            </Button>
-            <Button
-              variant="outline"
-              icon={<ArrowDownCircle className="h-4 w-4 text-olive-warning" />}
-              onClick={() => openAdjustment('OUT')}
-            >
-              Stock OUT
-            </Button>
-          </div>
-        )}
-      </div>
 
-      {lowStockCount > 0 && (
-        <div className="flex items-center justify-between rounded-[10px] border border-[#F0D9AA] bg-[#FCF5E8] px-4 py-3 text-xs text-[#7D5512]">
-          <div className="flex items-center gap-2.5 font-medium">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-olive-warning" />
-            <span>
-              <strong>{lowStockCount}</strong> product{lowStockCount === 1 ? '' : 's'} are at or
-              below minimum stock level.
+        <div className="rounded-[12px] border border-olive-border bg-white p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+              Low Stock
             </span>
+            <AlertTriangle strokeWidth={1.75} className="h-[18px] w-[18px] text-olive-warning" />
           </div>
-          <Button variant="outline" size="sm" onClick={() => setLowOnly((v) => !v)}>
-            {lowOnly ? 'Show All Products' : 'View Low Stock'}
-          </Button>
+          <div className="mt-2 flex items-baseline justify-between">
+            <p className="text-[24px] font-bold leading-none tabular-nums text-olive-warning">
+              {lowStockOnlyCount}
+            </p>
+            {lowStockOnlyCount > 0 && (
+              <Button variant="ghost" size="sm" onClick={() => setLowOnly((v) => !v)}>
+                {lowOnly ? 'Show All' : 'Filter Low'}
+              </Button>
+            )}
+          </div>
         </div>
-      )}
 
-      <div className="flex items-center gap-2 border-b border-olive-border">
-        <button
-          type="button"
-          onClick={() => setTab('stock')}
-          className={`inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition ${
-            tab === 'stock'
-              ? 'border-olive-primary text-olive-dark'
-              : 'border-transparent text-olive-muted hover:text-olive-dark'
-          }`}
-        >
-          <Boxes className="h-4 w-4" />
-          Current Stock
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('movements')}
-          className={`inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition ${
-            tab === 'movements'
-              ? 'border-olive-primary text-olive-dark'
-              : 'border-transparent text-olive-muted hover:text-olive-dark'
-          }`}
-        >
-          <History className="h-4 w-4" />
-          Stock Movement History ({movements.length})
-        </button>
+        <div className="rounded-[12px] border border-olive-border bg-white p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+              Out of Stock
+            </span>
+            <PackageX strokeWidth={1.75} className="h-[18px] w-[18px] text-olive-danger" />
+          </div>
+          <div className="mt-2 flex items-baseline justify-between">
+            <p className="text-[24px] font-bold leading-none tabular-nums text-olive-danger">
+              {outOfStockCount}
+            </p>
+            {outOfStockCount > 0 && (
+              <Button variant="ghost" size="sm" onClick={() => setLowOnly(true)}>
+                Inspect
+              </Button>
+            )}
+          </div>
+        </div>
       </div>
 
       {tab === 'stock' ? (
@@ -189,75 +238,102 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
               placeholder="Search by product name or product code..."
               className="max-w-md flex-1"
             />
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-[8px] border border-olive-border bg-olive-pale px-3 py-1.5 text-xs font-medium text-olive-dark">
+            <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-[8px] border border-olive-border bg-olive-pale px-3 text-[13px] font-semibold text-olive-dark">
               <input
                 type="checkbox"
                 checked={lowOnly}
                 onChange={(e) => setLowOnly(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-olive-border accent-olive-primary"
+                className="h-4 w-4 rounded border-olive-border accent-olive-primary"
               />
               Low / Out of Stock Only
             </label>
           </div>
 
           {loading ? (
-            <div className="py-12 text-center text-sm text-olive-muted">Loading stock...</div>
+            <LoadingState label="Loading stock..." />
+          ) : loadError ? (
+            <div className="p-4">
+              <ErrorState message={loadError} onRetry={() => void loadData()} />
+            </div>
           ) : products.length === 0 ? (
             <EmptyState
-              icon={<Boxes className="h-6 w-6" />}
+              icon={<Boxes strokeWidth={1.75} className="h-[18px] w-[18px]" />}
               title="No stock items found"
-              description="Add products or adjust your search filter."
+              description="Add products or clear the low-stock filter to view inventory."
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-olive-border bg-olive-pale/70 text-xs font-semibold uppercase tracking-wide text-olive-muted">
+              <table className="ui-table text-[13px]">
+                <thead>
                   <tr>
-                    <th className="px-4 py-3">Product Name</th>
-                    <th className="px-4 py-3">Product Code</th>
-                    <th className="px-4 py-3 text-right">Available Qty</th>
-                    <th className="px-4 py-3">Unit</th>
-                    <th className="px-4 py-3 text-right">Minimum Stock</th>
-                    <th className="px-4 py-3">Stock Status</th>
-                    {canAdjust && <th className="px-4 py-3 text-right">Adjust</th>}
+                    <th>Product Name</th>
+                    <th>Product Code</th>
+                    <th className="text-right">Available Qty</th>
+                    <th>Unit</th>
+                    <th className="text-right">Minimum Stock</th>
+                    <th>Stock Status</th>
+                    {canAdjust && <th className="text-right">Adjust</th>}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-olive-border/60">
+                <tbody>
                   {products.map((p) => {
                     const isOut = p.stockMilli <= 0;
                     const isLow = p.stockMilli > 0 && p.stockMilli <= p.minStockMilli;
                     return (
-                      <tr key={p.id} className="hover:bg-olive-pale/40">
-                        <td className="px-4 py-3 font-medium text-olive-ink">{p.name}</td>
-                        <td className="px-4 py-3 font-mono text-xs text-olive-muted">{p.sku}</td>
-                        <td className="px-4 py-3 text-right font-semibold tabular-nums text-olive-dark">
+                      <tr key={p.id}>
+                        <td>
+                          <span
+                            className="block max-w-[260px] truncate font-medium text-olive-ink"
+                            title={p.name}
+                          >
+                            {p.name}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap font-mono text-[12px] text-olive-muted">
+                          {p.sku}
+                        </td>
+                        <td className="whitespace-nowrap text-right font-semibold tabular-nums text-olive-dark">
                           {formatQty(p.stockMilli)}
                         </td>
-                        <td className="px-4 py-3 text-xs font-medium text-olive-muted">{p.unit}</td>
-                        <td className="px-4 py-3 text-right tabular-nums text-olive-muted">
+                        <td className="whitespace-nowrap text-[12px] font-semibold text-olive-muted">
+                          {p.unit}
+                        </td>
+                        <td className="whitespace-nowrap text-right tabular-nums text-olive-muted">
                           {formatQty(p.minStockMilli)}
                         </td>
-                        <td className="px-4 py-3">
-                          <Badge tone={isOut ? 'red' : isLow ? 'amber' : 'green'}>
-                            {isOut ? 'Out of Stock' : isLow ? 'Low Stock' : 'In Stock'}
-                          </Badge>
+                        <td>
+                          <StatusBadge
+                            status={isOut ? 'OUT_OF_STOCK' : isLow ? 'LOW_STOCK' : 'IN_STOCK'}
+                          />
                         </td>
                         {canAdjust && (
-                          <td className="px-4 py-3 text-right">
-                            <div className="inline-flex gap-1">
+                          <td className="whitespace-nowrap text-right">
+                            <div className="inline-flex gap-1.5">
                               <Button
-                                variant="outline"
+                                variant="secondary"
                                 size="sm"
+                                icon={
+                                  <ArrowUpCircle
+                                    strokeWidth={1.75}
+                                    className="h-[18px] w-[18px] text-olive-success"
+                                  />
+                                }
                                 onClick={() => openAdjustment('IN', p)}
                               >
-                                + IN
+                                IN
                               </Button>
                               <Button
-                                variant="outline"
+                                variant="secondary"
                                 size="sm"
+                                icon={
+                                  <ArrowDownCircle
+                                    strokeWidth={1.75}
+                                    className="h-[18px] w-[18px] text-olive-danger"
+                                  />
+                                }
                                 onClick={() => openAdjustment('OUT', p)}
                               >
-                                - OUT
+                                OUT
                               </Button>
                             </div>
                           </td>
@@ -272,66 +348,91 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
         </Card>
       ) : (
         <Card>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-olive-border bg-olive-pale/70 font-semibold uppercase tracking-wide text-olive-muted">
-                <tr>
-                  <th className="px-4 py-3">Date &amp; Time</th>
-                  <th className="px-4 py-3">Product</th>
-                  <th className="px-4 py-3">Type</th>
-                  <th className="px-4 py-3">Reference</th>
-                  <th className="px-4 py-3 text-right">Before</th>
-                  <th className="px-4 py-3 text-right">Change</th>
-                  <th className="px-4 py-3 text-right">After</th>
-                  <th className="px-4 py-3">Reason</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-olive-border/60">
-                {movements.length === 0 ? (
+          {loading ? (
+            <LoadingState label="Loading movement history..." />
+          ) : movements.length === 0 ? (
+            <EmptyState
+              icon={<Boxes strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+              title="No stock movements recorded yet"
+              description="Purchases, finalized bills, cancellations, and manual adjustments appear here."
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="ui-table text-[13px]">
+                <thead>
                   <tr>
-                    <td colSpan={8} className="px-4 py-10 text-center text-olive-muted">
-                      No stock movements recorded yet.
-                    </td>
+                    <th>Date &amp; Time</th>
+                    <th>Product</th>
+                    <th>Direction &amp; Type</th>
+                    <th>Reference</th>
+                    <th className="text-right">Before</th>
+                    <th className="text-right">Change</th>
+                    <th className="text-right">After</th>
+                    <th>Reason</th>
                   </tr>
-                ) : (
-                  movements.map((m) => (
-                    <tr key={m.id} className="hover:bg-olive-pale/40">
-                      <td className="px-4 py-2.5 text-olive-muted">
-                        {m.createdAt.slice(0, 19).replace('T', ' ')}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <span className="font-medium text-olive-ink">{m.productName}</span>
-                        <span className="ml-1.5 font-mono text-olive-muted">{m.sku}</span>
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <Badge tone={m.qtyChangeMilli >= 0 ? 'green' : 'amber'}>
-                          {m.movementType}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-2.5 font-mono text-olive-muted">
-                        {m.referenceNumber || 'MANUAL'}
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-olive-muted">
-                        {formatQty(m.beforeMilli, m.unit)}
-                      </td>
-                      <td
-                        className={`px-4 py-2.5 text-right font-semibold tabular-nums ${
-                          m.qtyChangeMilli >= 0 ? 'text-olive-success' : 'text-olive-error'
-                        }`}
-                      >
-                        {m.qtyChangeMilli >= 0 ? '+' : ''}
-                        {formatQty(m.qtyChangeMilli, m.unit)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-olive-dark">
-                        {formatQty(m.afterMilli, m.unit)}
-                      </td>
-                      <td className="px-4 py-2.5 text-olive-muted">{m.reason || '—'}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {movements.map((m) => {
+                    const isIn = m.qtyChangeMilli >= 0;
+                    return (
+                      <tr key={m.id}>
+                        <td className="whitespace-nowrap text-[12px] tabular-nums text-olive-muted">
+                          {formatDateDDMMYYYY(m.createdAt)} {m.createdAt.slice(11, 16)}
+                        </td>
+                        <td>
+                          <span
+                            className="block max-w-[200px] truncate font-medium text-olive-ink"
+                            title={m.productName}
+                          >
+                            {m.productName}
+                          </span>
+                          <span className="font-mono text-[11px] text-olive-muted">{m.sku}</span>
+                        </td>
+                        <td className="whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <Badge tone={isIn ? 'green' : 'red'}>
+                              {isIn ? (
+                                <ArrowUpCircle strokeWidth={1.75} className="mr-1 h-3.5 w-3.5" />
+                              ) : (
+                                <ArrowDownCircle strokeWidth={1.75} className="mr-1 h-3.5 w-3.5" />
+                              )}
+                              {isIn ? 'IN' : 'OUT'}
+                            </Badge>
+                            <span className="text-[12px] font-medium text-olive-muted">
+                              {m.movementType}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap font-mono text-[12px] text-olive-muted">
+                          {m.referenceNumber || 'MANUAL'}
+                        </td>
+                        <td className="whitespace-nowrap text-right tabular-nums text-olive-muted">
+                          {formatQty(m.beforeMilli, m.unit)}
+                        </td>
+                        <td
+                          className={`whitespace-nowrap text-right font-bold tabular-nums ${
+                            isIn ? 'text-olive-success' : 'text-olive-danger'
+                          }`}
+                        >
+                          {isIn ? '+' : ''}
+                          {formatQty(m.qtyChangeMilli, m.unit)}
+                        </td>
+                        <td className="whitespace-nowrap text-right font-semibold tabular-nums text-olive-dark">
+                          {formatQty(m.afterMilli, m.unit)}
+                        </td>
+                        <td
+                          className="max-w-[180px] truncate text-[12px] text-olive-muted"
+                          title={m.reason || undefined}
+                        >
+                          {m.reason || '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </Card>
       )}
 
@@ -339,11 +440,11 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
         open={adjustModal}
         onClose={() => setAdjustModal(false)}
         title="Manual Stock Adjustment"
-        subtitle="Every manual adjustment requires a reason and is recorded in stock history"
+        subtitle="Every manual adjustment requires a reason and is recorded permanently."
         maxWidthClass="max-w-md"
         footer={
           <>
-            <Button variant="outline" onClick={() => setAdjustModal(false)}>
+            <Button variant="secondary" onClick={() => setAdjustModal(false)}>
               Cancel
             </Button>
             <Button type="submit" form="stock-adj-form" loading={adjSaving}>

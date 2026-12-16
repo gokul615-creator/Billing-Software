@@ -1,11 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Ban, Eye, Plus, ShoppingBag, Trash2 } from 'lucide-react';
-import { GST_RATE_SLABS, PAYMENT_MODES, PaymentMode } from '@shared/constants/gst';
-import {
-  BusinessSettingsDTO,
-  ProductDTO,
-  PurchaseDTO,
-} from '@shared/types/api';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Ban, Edit2, Eye, Plus, ShoppingBag, Trash2 } from 'lucide-react';
+import { GST_RATE_SLABS, PaymentMode } from '@shared/constants/gst';
+import { BusinessSettingsDTO, ProductDTO, PurchaseDTO } from '@shared/types/api';
 import { formatINR, paiseToDecimalString, rupeesToPaise } from '@shared/utils/currency';
 import {
   calculateDocumentTotals,
@@ -15,16 +11,21 @@ import {
 } from '@shared/utils/gst';
 import { formatQty, milliToQty, qtyToMilli } from '@shared/utils/quantity';
 import { SearchInput } from '../components/common/SearchInput';
-import { Badge } from '../components/ui/Badge';
+import { StatusBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { DateInput } from '../components/ui/DateInput';
 import { EmptyState } from '../components/ui/EmptyState';
+import { ErrorState } from '../components/ui/ErrorState';
 import { Input } from '../components/ui/Input';
+import { LoadingState } from '../components/ui/LoadingState';
 import { Modal } from '../components/ui/Modal';
+import { PageHeader } from '../components/ui/PageHeader';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Select } from '../components/ui/Select';
 import { useToast } from '../hooks/useToast';
-import { formatLocalDateInput, unwrapApi } from '../lib/api';
+import { formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
 
 interface PurchaseLineDraft {
   productId: number;
@@ -35,6 +36,16 @@ interface PurchaseLineDraft {
 }
 
 type PurchasePaymentChoice = 'PAID' | 'PARTIAL' | 'UNPAID';
+type PurchasesView = 'workbench' | 'history';
+
+const COMPACT_PAYMENT_MODES: Array<{ value: PaymentMode; label: string }> = [
+  { value: 'CASH', label: 'Cash' },
+  { value: 'UPI', label: 'UPI' },
+  { value: 'BANK_TRANSFER', label: 'Bank' },
+  { value: 'CARD', label: 'Card' },
+  { value: 'CHEQUE', label: 'Cheque' },
+  { value: 'OTHER', label: 'Other' },
+];
 
 interface PurchasesPageProps {
   openNewOnMount?: boolean;
@@ -50,19 +61,25 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
   const [products, setProducts] = useState<ProductDTO[]>([]);
   const [settings, setSettings] = useState<BusinessSettingsDTO | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [activeView, setActiveView] = useState<PurchasesView>('history');
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
 
-  // Editor state
-  const [editorOpen, setEditorOpen] = useState(false);
+  // Workbench Editor state
   const [editingDraftId, setEditingDraftId] = useState<number | undefined>(undefined);
+  const [isDirtyPurchase, setIsDirtyPurchase] = useState(false);
   const [supplierInvoiceNo, setSupplierInvoiceNo] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(() => formatLocalDateInput());
+  const [purchaseDateValid, setPurchaseDateValid] = useState(true);
   const [supplyTypeOverride, setSupplyTypeOverride] = useState<SupplyType>('INTRA_STATE');
   const [lines, setLines] = useState<PurchaseLineDraft[]>([]);
+  const [productSearch, setProductSearch] = useState('');
+  const [highlightedProductIdx, setHighlightedProductIdx] = useState(0);
   const [notes, setNotes] = useState('');
   const [paymentChoice, setPaymentChoice] = useState<PurchasePaymentChoice>('UNPAID');
   const [payAmountStr, setPayAmountStr] = useState('');
@@ -70,11 +87,16 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
   const [payRef, setPayRef] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const initializedRef = useRef(false);
+  const productSearchRef = useRef<HTMLInputElement>(null);
+
   const [viewPurchase, setViewPurchase] = useState<PurchaseDTO | null>(null);
   const [cancelTarget, setCancelTarget] = useState<PurchaseDTO | null>(null);
+  const [confirmNewOpen, setConfirmNewOpen] = useState(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [purs, prods, sett] = await Promise.all([
         unwrapApi(
@@ -92,7 +114,9 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
       setProducts(prods.filter((p) => p.isActive));
       setSettings(sett);
     } catch (err) {
-      toast.error('Failed to load purchases', err instanceof Error ? err.message : undefined);
+      const msg = err instanceof Error ? err.message : 'Unable to load purchases';
+      setLoadError(msg);
+      toast.error('Failed to load purchases', msg);
     } finally {
       setLoading(false);
     }
@@ -103,46 +127,85 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
     return () => clearTimeout(t);
   }, [loadAll]);
 
-  const productMap = new Map(products.map((p) => [p.id, p]));
+  const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
 
-  const openNewPurchase = useCallback(() => {
+  const resetToFreshPurchase = useCallback(
+    (prodList = products) => {
+      const firstProd = prodList[0];
+      setEditingDraftId(undefined);
+      setIsDirtyPurchase(false);
+      setSupplierInvoiceNo('');
+      setPurchaseDate(formatLocalDateInput());
+      setPurchaseDateValid(true);
+      setSupplyTypeOverride('INTRA_STATE');
+      setLines(
+        firstProd
+          ? [
+              {
+                productId: firstProd.id,
+                qtyStr: '10',
+                unitCostStr: paiseToDecimalString(firstProd.purchasePricePaise),
+                discountStr: '0',
+                gstBps: firstProd.gstBps,
+              },
+            ]
+          : [],
+      );
+      setProductSearch('');
+      setHighlightedProductIdx(0);
+      setNotes('');
+      setPaymentChoice('UNPAID');
+      setPayAmountStr('');
+      setPayMode('BANK_TRANSFER');
+      setPayRef('');
+    },
+    [products],
+  );
+
+  useEffect(() => {
+    if (!loading && settings && !initializedRef.current) {
+      initializedRef.current = true;
+      resetToFreshPurchase(products);
+    }
+  }, [loading, settings, products, resetToFreshPurchase]);
+
+  const startNewPurchase = useCallback(() => {
     if (products.length === 0) {
       toast.info('Setup required', 'Add at least one active product first.');
       return;
     }
-    const firstProd = products[0];
-    setEditingDraftId(undefined);
-    setSupplierInvoiceNo('');
-    setPurchaseDate(formatLocalDateInput());
-    setSupplyTypeOverride('INTRA_STATE');
-    setLines([
-      {
-        productId: firstProd.id,
-        qtyStr: '10',
-        unitCostStr: paiseToDecimalString(firstProd.purchasePricePaise),
-        discountStr: '0',
-        gstBps: firstProd.gstBps,
-      },
-    ]);
-    setNotes('');
-    setPaymentChoice('UNPAID');
-    setPayAmountStr('');
-    setPayMode('BANK_TRANSFER');
-    setPayRef('');
-    setEditorOpen(true);
-  }, [products, toast]);
+    initializedRef.current = true;
+    resetToFreshPurchase(products);
+    setActiveView('workbench');
+    window.setTimeout(() => productSearchRef.current?.focus(), 60);
+  }, [products, resetToFreshPurchase, toast]);
+
+  const requestNewPurchase = useCallback(() => {
+    if (products.length === 0) {
+      toast.info('Setup required', 'Add at least one active product first.');
+      return;
+    }
+    if (isDirtyPurchase || editingDraftId !== undefined) {
+      setConfirmNewOpen(true);
+      return;
+    }
+    startNewPurchase();
+  }, [products.length, isDirtyPurchase, editingDraftId, startNewPurchase, toast]);
 
   useEffect(() => {
     if (openNewOnMount && !loading && settings) {
-      openNewPurchase();
+      requestNewPurchase();
       onConsumedOpenNew?.();
     }
-  }, [openNewOnMount, loading, settings, openNewPurchase, onConsumedOpenNew]);
+  }, [openNewOnMount, loading, settings, requestNewPurchase, onConsumedOpenNew]);
 
   const openDraftEditor = (p: PurchaseDTO) => {
+    initializedRef.current = true;
     setEditingDraftId(p.id);
+    setIsDirtyPurchase(true);
     setSupplierInvoiceNo(p.supplierInvoiceNo);
     setPurchaseDate(p.purchaseDate.slice(0, 10));
+    setPurchaseDateValid(true);
     setSupplyTypeOverride(p.supplyType);
     setLines(
       p.items.map((item) => ({
@@ -153,10 +216,65 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
         gstBps: item.gstBps,
       })),
     );
+    setProductSearch('');
+    setHighlightedProductIdx(0);
     setNotes(p.notes);
     setPaymentChoice('UNPAID');
     setPayAmountStr('');
-    setEditorOpen(true);
+    setActiveView('workbench');
+  };
+
+  const preventEnterSubmit: React.KeyboardEventHandler<HTMLInputElement | HTMLSelectElement> = (
+    e,
+  ) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+    }
+  };
+
+  const filteredQuickProducts = useMemo(() => {
+    const q = productSearch.trim().toLowerCase();
+    if (!q) return [];
+    return products
+      .filter((p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q))
+      .slice(0, 7);
+  }, [productSearch, products]);
+
+  useEffect(() => {
+    setHighlightedProductIdx(0);
+  }, [productSearch]);
+
+  const addProductLine = (prod: ProductDTO) => {
+    setLines((prev) => [
+      ...prev,
+      {
+        productId: prod.id,
+        qtyStr: '1',
+        unitCostStr: paiseToDecimalString(prod.purchasePricePaise),
+        discountStr: '0',
+        gstBps: prod.gstBps,
+      },
+    ]);
+    setIsDirtyPurchase(true);
+    setProductSearch('');
+    setHighlightedProductIdx(0);
+  };
+
+  const handleProductSearchKeyDown: React.KeyboardEventHandler<HTMLInputElement> = (e) => {
+    if (e.key === 'ArrowDown' && filteredQuickProducts.length > 0) {
+      e.preventDefault();
+      setHighlightedProductIdx((i) => Math.min(filteredQuickProducts.length - 1, i + 1));
+    } else if (e.key === 'ArrowUp' && filteredQuickProducts.length > 0) {
+      e.preventDefault();
+      setHighlightedProductIdx((i) => Math.max(0, i - 1));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const target = filteredQuickProducts[highlightedProductIdx] ?? filteredQuickProducts[0];
+      if (target) addProductLine(target);
+    } else if (e.key === 'Escape' && productSearch) {
+      e.preventDefault();
+      setProductSearch('');
+    }
   };
 
   const computedLines = lines.map((l) =>
@@ -178,16 +296,26 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
         ? rupeesToPaise(payAmountStr || '0')
         : 0;
 
+  const balanceDuePaise = Math.max(0, docTotals.grandTotalPaise - effectivePaidPaise);
+
   const handleSavePurchase = async (finalize: boolean) => {
-    if (lines.length === 0) return;
+    if (saving) return;
+    if (!purchaseDateValid) {
+      toast.error('Invalid date', 'Enter a valid Purchase Date using DD/MM/YYYY.');
+      return;
+    }
+    if (lines.length === 0) {
+      toast.error('Add products', 'Add at least one purchased item before saving.');
+      return;
+    }
     if (finalize && paymentChoice === 'PARTIAL' && effectivePaidPaise <= 0) {
-      toast.error('Enter paid amount', 'Enter the partial amount paid or choose Unpaid.');
+      toast.error('Enter paid amount', 'Enter the partial amount paid or switch to Credit.');
       return;
     }
 
     setSaving(true);
     try {
-      await unwrapApi(
+      const saved = await unwrapApi(
         window.api.purchases.save({
           id: editingDraftId,
           supplierInvoiceNo,
@@ -215,9 +343,15 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
               : undefined,
         }),
       );
-      toast.success(finalize ? 'Purchase saved & stock added' : 'Draft saved');
-      setEditorOpen(false);
+      toast.success(finalize ? 'Purchase received & stock updated' : 'Purchase draft saved');
       await loadAll();
+      if (finalize) {
+        resetToFreshPurchase(products);
+        setActiveView('history');
+      } else {
+        setEditingDraftId(saved.id);
+        setIsDirtyPurchase(false);
+      }
     } catch (err) {
       toast.error('Failed to save purchase', err instanceof Error ? err.message : undefined);
     } finally {
@@ -244,481 +378,681 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-olive-dark">Purchases</h2>
-          <p className="text-xs text-olive-muted">
-            Record stock purchases, update available stock automatically, and manage purchase history.
-          </p>
-        </div>
-        <Button icon={<Plus className="h-4 w-4" />} onClick={openNewPurchase}>
-          Record Purchase
-        </Button>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        title="Purchases"
+        subtitle="Record incoming stock purchases, update inventory automatically, and review purchase records."
+        actions={
+          <SegmentedControl
+            ariaLabel="Purchases mode"
+            value={activeView}
+            onChange={setActiveView}
+            options={[
+              { value: 'workbench', label: 'Record Purchase' },
+              {
+                value: 'history',
+                label: 'Purchase History',
+                badge: purchases.length > 0 ? purchases.length : undefined,
+              },
+            ]}
+          />
+        }
+      />
 
-      <Card>
-        <div className="flex flex-wrap items-center gap-3 border-b border-olive-border p-4">
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder="Search purchase # or bill reference #..."
-            className="w-72 flex-1 min-w-[220px]"
-          />
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-9 rounded-[8px] border border-olive-border bg-white px-3 text-sm text-olive-ink"
-          >
-            <option value="">All Statuses</option>
-            <option value="RECEIVED">Received</option>
-            <option value="DRAFT">Draft</option>
-            <option value="CANCELLED">Cancelled</option>
-          </select>
-          <input
-            type="date"
-            value={fromDate}
-            onChange={(e) => setFromDate(e.target.value)}
-            className="h-9 rounded-[8px] border border-olive-border px-2.5 text-xs text-olive-ink"
-          />
-          <input
-            type="date"
-            value={toDate}
-            onChange={(e) => setToDate(e.target.value)}
-            className="h-9 rounded-[8px] border border-olive-border px-2.5 text-xs text-olive-ink"
-          />
-        </div>
-
-        {loading ? (
-          <div className="py-12 text-center text-sm text-olive-muted">Loading purchases...</div>
-        ) : purchases.length === 0 ? (
-          <EmptyState
-            icon={<ShoppingBag className="h-6 w-6" />}
-            title="No purchases recorded yet"
-            description="Record purchase bills to automatically add purchased quantities to stock."
-            action={<Button onClick={openNewPurchase}>Record First Purchase</Button>}
-          />
+      {activeView === 'workbench' ? (
+        loading && !settings ? (
+          <LoadingState label="Preparing purchase workbench..." />
+        ) : loadError && !settings ? (
+          <ErrorState message={loadError} onRetry={() => void loadAll()} />
+        ) : products.length === 0 ? (
+          <Card>
+            <EmptyState
+              icon={<ShoppingBag strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+              title="No active products available"
+              description="Add at least one active product in Products before recording a stock purchase."
+            />
+          </Card>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-olive-border bg-olive-pale/70 text-xs font-semibold uppercase tracking-wide text-olive-muted">
-                <tr>
-                  <th className="px-4 py-3">Purchase #</th>
-                  <th className="px-4 py-3">Purchase Date</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Total Amount</th>
-                  <th className="px-4 py-3 text-right">Balance</th>
-                  <th className="px-4 py-3">Payment Status</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-olive-border/60">
-                {purchases.map((p) => (
-                  <tr key={p.id} className="hover:bg-olive-pale/40">
-                    <td className="px-4 py-3">
-                      <p className="font-mono text-xs font-semibold text-olive-dark">
-                        {p.purchaseNumber}
-                      </p>
-                      {p.supplierInvoiceNo && (
-                        <p className="text-[11px] text-olive-muted">Ref: {p.supplierInvoiceNo}</p>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-olive-muted">
-                      {p.purchaseDate.slice(0, 10)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <Badge
-                        tone={
-                          p.status === 'RECEIVED' ? 'green' : p.status === 'DRAFT' ? 'olive' : 'red'
-                        }
+          <div className="flex flex-col items-start gap-4 lg:flex-row">
+            {/* Left Column: Purchase Details, Items, Notes */}
+            <div className="w-full min-w-0 flex-1 space-y-4">
+              <Card className="p-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                  <div className="sm:col-span-4">
+                    <Input
+                      label="Reference / Bill #"
+                      value={supplierInvoiceNo}
+                      onChange={(e) => {
+                        setSupplierInvoiceNo(e.target.value);
+                        setIsDirtyPurchase(true);
+                      }}
+                      onKeyDown={preventEnterSubmit}
+                      placeholder="Optional bill number"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <DateInput
+                      label="Purchase Date"
+                      required
+                      value={purchaseDate}
+                      onValidityChange={setPurchaseDateValid}
+                      onChange={(iso) => {
+                        setPurchaseDate(iso);
+                        setIsDirtyPurchase(true);
+                      }}
+                      onKeyDown={preventEnterSubmit}
+                    />
+                  </div>
+                  <div className="sm:col-span-5">
+                    <Select
+                      label="GST Supply Type"
+                      value={supplyTypeOverride}
+                      onChange={(e) => {
+                        setSupplyTypeOverride(e.target.value as SupplyType);
+                        setIsDirtyPurchase(true);
+                      }}
+                      onKeyDown={preventEnterSubmit}
+                    >
+                      <option value="INTRA_STATE">Intra-State (CGST + SGST)</option>
+                      <option value="INTER_STATE">Inter-State (IGST)</option>
+                    </Select>
+                  </div>
+                </div>
+
+                {/* Quick Product Search */}
+                <div className="relative mt-3 border-t border-olive-border pt-3">
+                  <SearchInput
+                    inputRef={productSearchRef}
+                    value={productSearch}
+                    onChange={setProductSearch}
+                    onKeyDown={handleProductSearchKeyDown}
+                    placeholder="Quick add product: type product name or code and press Enter..."
+                    ariaLabel="Quick add purchased product"
+                  />
+                  {filteredQuickProducts.length > 0 && (
+                    <div
+                      role="listbox"
+                      className="absolute left-0 right-0 top-[54px] z-30 max-h-72 overflow-y-auto rounded-[8px] border border-olive-border bg-white shadow-lg"
+                    >
+                      {filteredQuickProducts.map((p, idx) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          role="option"
+                          aria-selected={idx === highlightedProductIdx}
+                          onClick={() => addProductLine(p)}
+                          className={`flex w-full items-center justify-between border-b border-olive-border/70 px-4 py-2.5 text-left text-[14px] last:border-b-0 ${
+                            idx === highlightedProductIdx
+                              ? 'bg-olive-pale text-olive-ink'
+                              : 'hover:bg-olive-pale/60'
+                          }`}
+                        >
+                          <div className="min-w-0 pr-4">
+                            <span className="font-semibold text-olive-ink">{p.name}</span>
+                            <span className="ml-2 font-mono text-[12px] text-olive-muted">
+                              {p.sku}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-4 tabular-nums">
+                            <span className="text-[12px] text-olive-muted">
+                              Stock: {formatQty(p.stockMilli, p.unit)}
+                            </span>
+                            <span className="font-semibold text-olive-primary">
+                              {formatINR(p.purchasePricePaise)} / {p.unit}
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </Card>
+
+              <Card
+                title={editingDraftId ? 'Purchased Items (Editing Draft)' : 'Purchased Items'}
+                subtitle="Stock quantities increase automatically once you receive this purchase."
+                actions={
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<Plus strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                    onClick={() => {
+                      const first = products[0];
+                      if (first) addProductLine(first);
+                    }}
+                  >
+                    Add Line
+                  </Button>
+                }
+              >
+                {lines.length === 0 ? (
+                  <EmptyState
+                    icon={<Plus strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                    title="No purchased items added"
+                    description="Search above or click Add Line to record purchased products."
+                    action={
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
+                          const first = products[0];
+                          if (first) addProductLine(first);
+                        }}
                       >
-                        {p.status}
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-3 text-right font-semibold tabular-nums text-olive-dark">
-                      {formatINR(p.grandTotalPaise)}
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-olive-error">
-                      {formatINR(p.balancePaise)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <Badge
-                        tone={
-                          p.paymentStatus === 'PAID'
-                            ? 'green'
-                            : p.paymentStatus === 'PARTIAL'
-                              ? 'amber'
-                              : 'red'
-                        }
+                        Add First Item
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="ui-table table-fixed text-[13px]">
+                      <thead>
+                        <tr>
+                          <th className="w-auto !px-3">Product</th>
+                          <th className="w-[66px] whitespace-nowrap !px-1 text-right">Qty</th>
+                          <th className="w-[92px] whitespace-nowrap !px-1 text-right">Rate (₹)</th>
+                          <th className="w-[74px] whitespace-nowrap !px-1 text-right">Disc (₹)</th>
+                          <th className="w-[74px] whitespace-nowrap !px-1">GST</th>
+                          <th className="w-[88px] whitespace-nowrap !px-2.5 text-right">Total</th>
+                          <th className="w-[32px] !px-0.5" aria-label="Remove item" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {lines.map((line, idx) => {
+                          const calc = computedLines[idx];
+                          const prod = productMap.get(line.productId);
+                          return (
+                            <tr key={idx}>
+                              <td className="!px-3 py-2">
+                                <select
+                                  aria-label={`Purchase line ${idx + 1} product`}
+                                  value={line.productId}
+                                  onKeyDown={preventEnterSubmit}
+                                  onChange={(e) => {
+                                    const selected = productMap.get(Number(e.target.value));
+                                    setIsDirtyPurchase(true);
+                                    setLines((prev) =>
+                                      prev.map((row, i) =>
+                                        i === idx && selected
+                                          ? {
+                                              ...row,
+                                              productId: selected.id,
+                                              unitCostStr: paiseToDecimalString(
+                                                selected.purchasePricePaise,
+                                              ),
+                                              gstBps: selected.gstBps,
+                                            }
+                                          : row,
+                                      ),
+                                    );
+                                  }}
+                                  title={prod ? `${prod.name} (${prod.sku})` : undefined}
+                                  className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-2.5 text-[13px] text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+                                >
+                                  {products.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name} ({p.unit})
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="!px-1 py-2">
+                                <input
+                                  type="number"
+                                  aria-label={`Purchase line ${idx + 1} quantity`}
+                                  step="0.001"
+                                  min="0.001"
+                                  value={line.qtyStr}
+                                  onKeyDown={preventEnterSubmit}
+                                  onChange={(e) => {
+                                    setIsDirtyPurchase(true);
+                                    setLines((prev) =>
+                                      prev.map((row, i) =>
+                                        i === idx ? { ...row, qtyStr: e.target.value } : row,
+                                      ),
+                                    );
+                                  }}
+                                  className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-1.5 text-right text-[14px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+                                />
+                              </td>
+                              <td className="!px-1 py-2">
+                                <input
+                                  type="number"
+                                  aria-label={`Purchase line ${idx + 1} rate`}
+                                  step="0.01"
+                                  min="0"
+                                  value={line.unitCostStr}
+                                  onKeyDown={preventEnterSubmit}
+                                  onChange={(e) => {
+                                    setIsDirtyPurchase(true);
+                                    setLines((prev) =>
+                                      prev.map((row, i) =>
+                                        i === idx ? { ...row, unitCostStr: e.target.value } : row,
+                                      ),
+                                    );
+                                  }}
+                                  className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-2 text-right text-[14px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+                                />
+                              </td>
+                              <td className="!px-1 py-2">
+                                <input
+                                  type="number"
+                                  aria-label={`Purchase line ${idx + 1} discount`}
+                                  step="0.01"
+                                  min="0"
+                                  value={line.discountStr}
+                                  onKeyDown={preventEnterSubmit}
+                                  onChange={(e) => {
+                                    setIsDirtyPurchase(true);
+                                    setLines((prev) =>
+                                      prev.map((row, i) =>
+                                        i === idx ? { ...row, discountStr: e.target.value } : row,
+                                      ),
+                                    );
+                                  }}
+                                  className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-1.5 text-right text-[14px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+                                />
+                              </td>
+                              <td className="!px-1 py-2">
+                                <select
+                                  aria-label={`Purchase line ${idx + 1} GST rate`}
+                                  value={line.gstBps}
+                                  onKeyDown={preventEnterSubmit}
+                                  onChange={(e) => {
+                                    setIsDirtyPurchase(true);
+                                    setLines((prev) =>
+                                      prev.map((row, i) =>
+                                        i === idx ? { ...row, gstBps: Number(e.target.value) } : row,
+                                      ),
+                                    );
+                                  }}
+                                  className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-1.5 text-[13px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+                                >
+                                  {GST_RATE_SLABS.map((g) => (
+                                    <option key={g.bps} value={g.bps}>
+                                      {formatGstRate(g.bps)}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="!px-2.5 py-2 text-right font-semibold tabular-nums text-olive-ink">
+                                {formatINR(calc.lineTotalPaise)}
+                              </td>
+                              <td className="!px-0.5 py-2 text-center">
+                                {lines.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setIsDirtyPurchase(true);
+                                      setLines((prev) => prev.filter((_, i) => i !== idx));
+                                    }}
+                                    title={`Remove line ${idx + 1}`}
+                                    aria-label={`Remove line ${idx + 1}`}
+                                    className="rounded-[8px] p-1 text-olive-muted transition-colors hover:bg-[#FBEEEC] hover:text-olive-danger"
+                                  >
+                                    <Trash2 strokeWidth={1.75} className="h-[18px] w-[18px]" />
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+
+              <Card className="p-4">
+                <Input
+                  label="Notes / Transport Details (Optional)"
+                  value={notes}
+                  onChange={(e) => {
+                    setNotes(e.target.value);
+                    setIsDirtyPurchase(true);
+                  }}
+                  onKeyDown={preventEnterSubmit}
+                  placeholder="Transport bill, vehicle note, or stock receiving remarks..."
+                />
+              </Card>
+            </div>
+
+            {/* Right Column: Fixed Summary & Payment Panel */}
+            <aside className="w-full shrink-0 lg:sticky lg:top-6 lg:w-[350px]">
+              <Card title="Purchase Summary" className="overflow-hidden">
+                <div className="space-y-2 px-4 py-3">
+                  <div className="space-y-1 text-[13px]">
+                    <div className="flex justify-between text-olive-muted">
+                      <span>Subtotal</span>
+                      <span className="tabular-nums text-olive-ink">
+                        {formatINR(docTotals.subtotalPaise)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-olive-muted">
+                      <span>Taxable Value</span>
+                      <span className="tabular-nums text-olive-ink">
+                        {formatINR(docTotals.taxablePaise)}
+                      </span>
+                    </div>
+                    {supplyTypeOverride === 'INTER_STATE' ? (
+                      <div className="flex justify-between text-olive-muted">
+                        <span>IGST</span>
+                        <span className="tabular-nums text-olive-ink">
+                          {formatINR(docTotals.igstPaise)}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex justify-between text-olive-muted">
+                        <span>CGST + SGST</span>
+                        <span className="tabular-nums text-olive-ink">
+                          {formatINR(docTotals.cgstPaise)} + {formatINR(docTotals.sgstPaise)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-olive-muted">
+                      <span>Round Off</span>
+                      <span className="tabular-nums text-olive-ink">
+                        {formatINR(docTotals.roundOffPaise)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="rounded-[12px] border border-olive-border bg-olive-pale px-3 py-2.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+                        Grand Total
+                      </span>
+                      <span className="text-[24px] font-bold leading-none tabular-nums text-olive-dark">
+                        {formatINR(docTotals.grandTotalPaise)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 border-t border-olive-border pt-2">
+                    <div>
+                      <p className="mb-1 text-[12px] font-semibold text-olive-ink">Payment Status</p>
+                      <SegmentedControl
+                        ariaLabel="Purchase payment status"
+                        fullWidth
+                        value={paymentChoice}
+                        onChange={(val) => {
+                          setPaymentChoice(val);
+                          setIsDirtyPurchase(true);
+                        }}
+                        options={[
+                          { value: 'PAID', label: 'Paid' },
+                          { value: 'PARTIAL', label: 'Partial' },
+                          { value: 'UNPAID', label: 'Credit' },
+                        ]}
+                      />
+                    </div>
+
+                    {paymentChoice !== 'UNPAID' && (
+                      <>
+                        <div>
+                          <p className="mb-1 text-[12px] font-semibold text-olive-ink">
+                            Payment Method
+                          </p>
+                          <div className="grid grid-cols-6 gap-1 rounded-[8px] border border-olive-border bg-olive-pale p-1">
+                            {COMPACT_PAYMENT_MODES.map((m) => (
+                              <button
+                                key={m.value}
+                                type="button"
+                                onClick={() => {
+                                  setPayMode(m.value);
+                                  setIsDirtyPurchase(true);
+                                }}
+                                className={`h-7 rounded-[6px] px-1 text-[11px] font-semibold transition-colors ${
+                                  payMode === m.value
+                                    ? 'bg-white text-olive-dark shadow-sm'
+                                    : 'text-olive-muted hover:text-olive-ink'
+                                }`}
+                              >
+                                {m.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <Input
+                            label="Paid (₹)"
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            disabled={paymentChoice === 'PAID'}
+                            value={
+                              paymentChoice === 'PAID'
+                                ? paiseToDecimalString(docTotals.grandTotalPaise)
+                                : payAmountStr
+                            }
+                            onKeyDown={preventEnterSubmit}
+                            onChange={(e) => {
+                              setPayAmountStr(e.target.value);
+                              setIsDirtyPurchase(true);
+                            }}
+                          />
+                          <Input
+                            label="Ref / UTR #"
+                            value={payRef}
+                            onKeyDown={preventEnterSubmit}
+                            onChange={(e) => {
+                              setPayRef(e.target.value);
+                              setIsDirtyPurchase(true);
+                            }}
+                            placeholder="Optional"
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    <div className="flex items-center justify-between rounded-[8px] border border-olive-border bg-olive-bg px-3 py-1.5 text-[13px]">
+                      <span className="font-semibold text-olive-ink">Balance Due</span>
+                      <span
+                        className={`font-bold tabular-nums ${
+                          balanceDuePaise > 0 ? 'text-olive-warning' : 'text-olive-success'
+                        }`}
                       >
-                        {p.paymentStatus}
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-1">
-                        {p.status === 'DRAFT' ? (
-                          <>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => openDraftEditor(p)}
-                            >
-                              Edit
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              icon={<Trash2 className="h-3.5 w-3.5 text-olive-error" />}
-                              onClick={() => handleDeleteDraft(p.id)}
-                            />
-                          </>
-                        ) : (
-                          <>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              icon={<Eye className="h-3.5 w-3.5" />}
-                              onClick={() => setViewPurchase(p)}
-                            >
-                              View
-                            </Button>
-                            {p.status === 'RECEIVED' && (
+                        {formatINR(balanceDuePaise)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 border-t border-olive-border pt-2">
+                    <Button
+                      className="w-full"
+                      loading={saving}
+                      onClick={() => void handleSavePurchase(true)}
+                    >
+                      Save &amp; Receive Stock
+                    </Button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={saving}
+                        onClick={() => void handleSavePurchase(false)}
+                      >
+                        Save Draft
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={saving}
+                        onClick={requestNewPurchase}
+                      >
+                        Reset
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </Card>
+            </aside>
+          </div>
+        )
+      ) : (
+        /* Purchase History View */
+        <Card>
+          <div className="flex flex-wrap items-center gap-3 border-b border-olive-border p-4">
+            <SearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder="Search purchase # or bill reference #..."
+              className="min-w-[200px] flex-1"
+            />
+            <select
+              aria-label="Filter by purchase status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="h-10 rounded-[8px] border border-olive-border bg-white px-3 text-[14px] text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+            >
+              <option value="">All Statuses</option>
+              <option value="RECEIVED">Received</option>
+              <option value="DRAFT">Draft</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+            <DateInput
+              ariaLabel="From date"
+              placeholder="From DD/MM/YYYY"
+              value={fromDate}
+              onChange={setFromDate}
+              className="w-[178px] shrink-0"
+            />
+            <DateInput
+              ariaLabel="To date"
+              placeholder="To DD/MM/YYYY"
+              value={toDate}
+              onChange={setToDate}
+              className="w-[178px] shrink-0"
+            />
+          </div>
+
+          {loading ? (
+            <LoadingState label="Loading purchases..." />
+          ) : loadError ? (
+            <div className="p-4">
+              <ErrorState message={loadError} onRetry={() => void loadAll()} />
+            </div>
+          ) : purchases.length === 0 ? (
+            <EmptyState
+              icon={<ShoppingBag strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+              title="No purchases recorded yet"
+              description="Switch to Record Purchase to add incoming stock and bills."
+              action={<Button onClick={requestNewPurchase}>Record First Purchase</Button>}
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="ui-table text-[13px]">
+                <thead>
+                  <tr>
+                    <th>Purchase #</th>
+                    <th>Purchase Date</th>
+                    <th>Status</th>
+                    <th className="text-right">Total Amount</th>
+                    <th className="text-right">Balance</th>
+                    <th>Payment Status</th>
+                    <th className="text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {purchases.map((p) => (
+                    <tr key={p.id}>
+                      <td>
+                        <p className="font-mono text-[13px] font-semibold text-olive-dark">
+                          {p.purchaseNumber}
+                        </p>
+                        {p.supplierInvoiceNo && (
+                          <p className="text-[12px] text-olive-muted">
+                            Ref: {p.supplierInvoiceNo}
+                          </p>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap tabular-nums text-olive-muted">
+                        {formatDateDDMMYYYY(p.purchaseDate)}
+                      </td>
+                      <td>
+                        <StatusBadge status={p.status} />
+                      </td>
+                      <td className="whitespace-nowrap text-right font-semibold tabular-nums text-olive-dark">
+                        {formatINR(p.grandTotalPaise)}
+                      </td>
+                      <td className="whitespace-nowrap text-right font-semibold tabular-nums">
+                        <span
+                          className={
+                            p.balancePaise > 0 ? 'text-olive-warning' : 'text-olive-success'
+                          }
+                        >
+                          {formatINR(p.balancePaise)}
+                        </span>
+                      </td>
+                      <td>
+                        <StatusBadge status={p.paymentStatus} />
+                      </td>
+                      <td className="whitespace-nowrap text-right">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          {p.status === 'DRAFT' ? (
+                            <>
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                icon={<Ban className="h-3.5 w-3.5 text-olive-error" />}
-                                onClick={() => setCancelTarget(p)}
+                                icon={<Edit2 strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                                onClick={() => openDraftEditor(p)}
+                                title="Edit Draft Purchase"
                               >
-                                Cancel
+                                Edit
                               </Button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
-
-      {/* Purchase Editor Modal */}
-      <Modal
-        open={editorOpen}
-        onClose={() => setEditorOpen(false)}
-        title={editingDraftId ? 'Edit Draft Purchase' : 'Record Purchase'}
-        subtitle="Receiving a purchase automatically adds stock to your inventory"
-        maxWidthClass="max-w-5xl"
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setEditorOpen(false)} disabled={saving}>
-              Close
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => handleSavePurchase(false)}
-              loading={saving}
-            >
-              Save Draft
-            </Button>
-            <Button onClick={() => handleSavePurchase(true)} loading={saving}>
-              Save &amp; Receive Stock
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <Input
-              label="Reference / Bill #"
-              value={supplierInvoiceNo}
-              onChange={(e) => setSupplierInvoiceNo(e.target.value)}
-              placeholder="Optional"
-            />
-            <Input
-              label="Purchase Date"
-              type="date"
-              required
-              value={purchaseDate}
-              onChange={(e) => setPurchaseDate(e.target.value)}
-            />
-            <Select
-              label="GST Supply Type"
-              value={supplyTypeOverride}
-              onChange={(e) => setSupplyTypeOverride(e.target.value as SupplyType)}
-            >
-              <option value="INTRA_STATE">Intra-State (CGST + SGST)</option>
-              <option value="INTER_STATE">Inter-State (IGST)</option>
-            </Select>
-          </div>
-
-          <div className="overflow-x-auto rounded-[10px] border border-olive-border">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-olive-border bg-olive-pale/70 font-semibold uppercase text-olive-muted">
-                <tr>
-                  <th className="px-3 py-2.5">Product</th>
-                  <th className="w-24 px-2 py-2.5">Qty</th>
-                  <th className="w-28 px-2 py-2.5">Purchase Rate (₹)</th>
-                  <th className="w-24 px-2 py-2.5">Disc (₹)</th>
-                  <th className="w-24 px-2 py-2.5">GST %</th>
-                  <th className="w-28 px-3 py-2.5 text-right">Line Total</th>
-                  <th className="w-10 px-2 py-2.5" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-olive-border/60">
-                {lines.map((line, idx) => {
-                  const calc = computedLines[idx];
-                  return (
-                    <tr key={idx}>
-                      <td className="px-3 py-2">
-                        <select
-                          value={line.productId}
-                          onChange={(e) => {
-                            const prod = productMap.get(Number(e.target.value));
-                            setLines((prev) =>
-                              prev.map((row, i) =>
-                                i === idx && prod
-                                  ? {
-                                      ...row,
-                                      productId: prod.id,
-                                      unitCostStr: paiseToDecimalString(prod.purchasePricePaise),
-                                      gstBps: prod.gstBps,
-                                    }
-                                  : row,
-                              ),
-                            );
-                          }}
-                          className="w-full rounded-[6px] border border-olive-border bg-white px-2 py-1.5 text-xs"
-                        >
-                          {products.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} ({p.sku}) [{p.unit}]
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-2 py-2">
-                        <input
-                          type="number"
-                          step="0.001"
-                          min="0.001"
-                          value={line.qtyStr}
-                          onChange={(e) =>
-                            setLines((prev) =>
-                              prev.map((row, i) =>
-                                i === idx ? { ...row, qtyStr: e.target.value } : row,
-                              ),
-                            )
-                          }
-                          className="w-full rounded-[6px] border border-olive-border px-2 py-1.5 text-right tabular-nums"
-                        />
-                      </td>
-                      <td className="px-2 py-2">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={line.unitCostStr}
-                          onChange={(e) =>
-                            setLines((prev) =>
-                              prev.map((row, i) =>
-                                i === idx ? { ...row, unitCostStr: e.target.value } : row,
-                              ),
-                            )
-                          }
-                          className="w-full rounded-[6px] border border-olive-border px-2 py-1.5 text-right tabular-nums"
-                        />
-                      </td>
-                      <td className="px-2 py-2">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={line.discountStr}
-                          onChange={(e) =>
-                            setLines((prev) =>
-                              prev.map((row, i) =>
-                                i === idx ? { ...row, discountStr: e.target.value } : row,
-                              ),
-                            )
-                          }
-                          className="w-full rounded-[6px] border border-olive-border px-2 py-1.5 text-right tabular-nums"
-                        />
-                      </td>
-                      <td className="px-2 py-2">
-                        <select
-                          value={line.gstBps}
-                          onChange={(e) =>
-                            setLines((prev) =>
-                              prev.map((row, i) =>
-                                i === idx ? { ...row, gstBps: Number(e.target.value) } : row,
-                              ),
-                            )
-                          }
-                          className="w-full rounded-[6px] border border-olive-border bg-white px-2 py-1.5"
-                        >
-                          {GST_RATE_SLABS.map((g) => (
-                            <option key={g.bps} value={g.bps}>
-                              {formatGstRate(g.bps)}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-3 py-2 text-right font-semibold tabular-nums text-olive-dark">
-                        {formatINR(calc.lineTotalPaise)}
-                      </td>
-                      <td className="px-2 py-2 text-center">
-                        {lines.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
-                            className="rounded p-1 text-olive-muted hover:bg-[#FBEEEC] hover:text-olive-error"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                icon={
+                                  <Trash2
+                                    strokeWidth={1.75}
+                                    className="h-[18px] w-[18px] text-olive-danger"
+                                  />
+                                }
+                                onClick={() => void handleDeleteDraft(p.id)}
+                                title="Delete Draft"
+                                aria-label="Delete Draft"
+                              />
+                            </>
+                          ) : (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                icon={<Eye strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                                onClick={() => setViewPurchase(p)}
+                                title="View Purchase Details"
+                              >
+                                View
+                              </Button>
+                              {p.status === 'RECEIVED' && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  icon={
+                                    <Ban
+                                      strokeWidth={1.75}
+                                      className="h-[18px] w-[18px] text-olive-danger"
+                                    />
+                                  }
+                                  onClick={() => setCancelTarget(p)}
+                                  title="Cancel Purchase"
+                                >
+                                  Cancel
+                                </Button>
+                              )}
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            <div className="border-t border-olive-border bg-olive-pale/50 px-3 py-2">
-              <Button
-                variant="outline"
-                size="sm"
-                icon={<Plus className="h-3.5 w-3.5" />}
-                onClick={() => {
-                  const first = products[0];
-                  if (!first) return;
-                  setLines((prev) => [
-                    ...prev,
-                    {
-                      productId: first.id,
-                      qtyStr: '1',
-                      unitCostStr: paiseToDecimalString(first.purchasePricePaise),
-                      discountStr: '0',
-                      gstBps: first.gstBps,
-                    },
-                  ]);
-                }}
-              >
-                Add Product
-              </Button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            <div className="space-y-3 rounded-[10px] border border-olive-border bg-olive-pale/40 p-4">
-              <div>
-                <p className="mb-1.5 text-xs font-medium text-olive-ink">Payment Status</p>
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      { key: 'UNPAID', label: 'Credit (Unpaid)' },
-                      { key: 'PARTIAL', label: 'Partial Pay' },
-                      { key: 'PAID', label: 'Paid in Full' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      onClick={() => setPaymentChoice(opt.key)}
-                      className={`rounded-[8px] border px-2.5 py-2 text-xs font-semibold transition ${
-                        paymentChoice === opt.key
-                          ? 'border-olive-primary bg-olive-light text-olive-dark'
-                          : 'border-olive-border bg-white text-olive-muted hover:bg-olive-pale'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
                   ))}
-                </div>
-              </div>
-
-              {paymentChoice !== 'UNPAID' && (
-                <div className="grid grid-cols-3 gap-2.5">
-                  <Input
-                    label="Paid (₹)"
-                    type="number"
-                    step="0.01"
-                    disabled={paymentChoice === 'PAID'}
-                    value={
-                      paymentChoice === 'PAID'
-                        ? paiseToDecimalString(docTotals.grandTotalPaise)
-                        : payAmountStr
-                    }
-                    onChange={(e) => setPayAmountStr(e.target.value)}
-                  />
-                  <Select
-                    label="Mode"
-                    value={payMode}
-                    onChange={(e) => setPayMode(e.target.value as PaymentMode)}
-                  >
-                    {PAYMENT_MODES.map((m) => (
-                      <option key={m.value} value={m.value}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </Select>
-                  <Input
-                    label="Ref / UTR"
-                    value={payRef}
-                    onChange={(e) => setPayRef(e.target.value)}
-                  />
-                </div>
-              )}
-
-              <Input
-                label="Notes (Optional)"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Transport / remarks..."
-              />
+                </tbody>
+              </table>
             </div>
-
-            <div className="space-y-1.5 rounded-[10px] border border-olive-border bg-white p-4 text-xs">
-              <div className="flex justify-between text-olive-muted">
-                <span>Subtotal</span>
-                <span className="tabular-nums">{formatINR(docTotals.subtotalPaise)}</span>
-              </div>
-              <div className="flex justify-between text-olive-muted">
-                <span>Taxable Value</span>
-                <span className="tabular-nums">{formatINR(docTotals.taxablePaise)}</span>
-              </div>
-              {supplyTypeOverride === 'INTER_STATE' ? (
-                <div className="flex justify-between text-olive-muted">
-                  <span>IGST</span>
-                  <span className="tabular-nums">{formatINR(docTotals.igstPaise)}</span>
-                </div>
-              ) : (
-                <>
-                  <div className="flex justify-between text-olive-muted">
-                    <span>CGST</span>
-                    <span className="tabular-nums">{formatINR(docTotals.cgstPaise)}</span>
-                  </div>
-                  <div className="flex justify-between text-olive-muted">
-                    <span>SGST</span>
-                    <span className="tabular-nums">{formatINR(docTotals.sgstPaise)}</span>
-                  </div>
-                </>
-              )}
-              <div className="flex justify-between text-olive-muted">
-                <span>Round Off</span>
-                <span className="tabular-nums">{formatINR(docTotals.roundOffPaise)}</span>
-              </div>
-              <div className="flex justify-between border-t border-olive-border pt-2 text-base font-bold text-olive-dark">
-                <span>Grand Total</span>
-                <span className="tabular-nums text-olive-primary">
-                  {formatINR(docTotals.grandTotalPaise)}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </Modal>
+          )}
+        </Card>
+      )}
 
       {/* View Purchase Details */}
       <Modal
@@ -727,38 +1061,39 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
         title={`Purchase ${viewPurchase?.purchaseNumber ?? ''}`}
         subtitle={
           viewPurchase
-            ? `${viewPurchase.supplierInvoiceNo ? `Ref ${viewPurchase.supplierInvoiceNo} • ` : ''}${viewPurchase.purchaseDate.slice(0, 10)}`
+            ? `${viewPurchase.supplierInvoiceNo ? `Ref ${viewPurchase.supplierInvoiceNo} • ` : ''}${formatDateDDMMYYYY(viewPurchase.purchaseDate)}`
             : ''
         }
         maxWidthClass="max-w-3xl"
+        footer={
+          <Button variant="secondary" onClick={() => setViewPurchase(null)}>
+            Close
+          </Button>
+        }
       >
         {viewPurchase && (
           <div className="space-y-4">
-            <div className="overflow-x-auto rounded-[10px] border border-olive-border">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-olive-border bg-olive-pale text-olive-dark">
+            <div className="overflow-hidden rounded-[12px] border border-olive-border">
+              <table className="ui-table text-[13px]">
+                <thead>
                   <tr>
-                    <th className="px-3 py-2">Product</th>
-                    <th className="px-3 py-2 text-right">Qty</th>
-                    <th className="px-3 py-2 text-right">Rate</th>
-                    <th className="px-3 py-2 text-right">GST</th>
-                    <th className="px-3 py-2 text-right">Total</th>
+                    <th>Product</th>
+                    <th className="text-right">Qty</th>
+                    <th className="text-right">Rate</th>
+                    <th className="text-right">GST</th>
+                    <th className="text-right">Total</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-olive-border/60">
+                <tbody>
                   {viewPurchase.items.map((item) => (
                     <tr key={item.id}>
-                      <td className="px-3 py-2 font-medium text-olive-ink">{item.productName}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">
+                      <td className="font-medium text-olive-ink">{item.productName}</td>
+                      <td className="text-right tabular-nums">
                         {formatQty(item.qtyMilli, item.unit)}
                       </td>
-                      <td className="px-3 py-2 text-right tabular-nums">
-                        {formatINR(item.unitCostPaise)}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums">
-                        {formatINR(item.totalTaxPaise)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                      <td className="text-right tabular-nums">{formatINR(item.unitCostPaise)}</td>
+                      <td className="text-right tabular-nums">{formatINR(item.totalTaxPaise)}</td>
+                      <td className="text-right font-semibold tabular-nums">
                         {formatINR(item.lineTotalPaise)}
                       </td>
                     </tr>
@@ -766,14 +1101,42 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
                 </tbody>
               </table>
             </div>
-            <div className="flex justify-between rounded-[10px] border border-olive-border bg-olive-pale/60 p-3 text-sm font-semibold">
-              <span>Grand Total: {formatINR(viewPurchase.grandTotalPaise)}</span>
-              <span>Paid: {formatINR(viewPurchase.paidPaise)}</span>
-              <span className="text-olive-error">Balance: {formatINR(viewPurchase.balancePaise)}</span>
+            <div className="grid grid-cols-3 gap-3 rounded-[12px] border border-olive-border bg-olive-pale/60 p-4 text-[13px] font-semibold tabular-nums">
+              <div>
+                <p className="text-[11px] uppercase text-olive-muted">Grand Total</p>
+                <p className="mt-0.5 text-[16px] text-olive-dark">
+                  {formatINR(viewPurchase.grandTotalPaise)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] uppercase text-olive-muted">Paid</p>
+                <p className="mt-0.5 text-[16px] text-olive-success">
+                  {formatINR(viewPurchase.paidPaise)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] uppercase text-olive-muted">Balance</p>
+                <p className="mt-0.5 text-[16px] text-olive-warning">
+                  {formatINR(viewPurchase.balancePaise)}
+                </p>
+              </div>
             </div>
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={confirmNewOpen}
+        onClose={() => setConfirmNewOpen(false)}
+        onConfirm={() => {
+          setConfirmNewOpen(false);
+          startNewPurchase();
+        }}
+        title="Discard Unfinished Purchase?"
+        message="You have unsaved entries in the current purchase form. Resetting will clear those lines."
+        confirmLabel="Discard & Reset"
+        variant="danger"
+      />
 
       <ConfirmDialog
         open={!!cancelTarget}
