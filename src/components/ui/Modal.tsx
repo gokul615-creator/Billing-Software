@@ -34,7 +34,7 @@ export const Modal: React.FC<ModalProps> = ({
     // Focus first interactive element inside dialog if none focused yet
     const focusTimer = window.setTimeout(() => {
       const root = dialogRef.current;
-      if (!root) return;
+      if (!root || root.getClientRects().length === 0) return;
       if (!root.contains(document.activeElement)) {
         const autofocusTarget = root.querySelector<HTMLElement>('[autofocus]');
         const firstFocusable =
@@ -44,6 +44,9 @@ export const Modal: React.FC<ModalProps> = ({
     }, 10);
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!dialogRef.current || dialogRef.current.getClientRects().length === 0) {
+        return;
+      }
       if (e.key === 'Escape') {
         e.stopPropagation();
         onClose();
