@@ -1,14 +1,28 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Edit2, Eye, EyeOff, KeyRound, Plus, Power, Shield, UserCheck, Users } from 'lucide-react';
+import {
+  Edit2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Plus,
+  Power,
+  Shield,
+  UserCheck,
+  Users,
+} from 'lucide-react';
 import { AuthUserDTO, EmployeeDTO } from '@shared/types/api';
-import { Badge } from '../components/ui/Badge';
+import { Badge, StatusBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmptyState } from '../components/ui/EmptyState';
+import { ErrorState } from '../components/ui/ErrorState';
 import { Input } from '../components/ui/Input';
+import { LoadingState } from '../components/ui/LoadingState';
 import { Modal } from '../components/ui/Modal';
+import { PageHeader } from '../components/ui/PageHeader';
 import { useToast } from '../hooks/useToast';
-import { unwrapApi } from '../lib/api';
+import { formatDateDDMMYYYY, unwrapApi } from '../lib/api';
 
 interface EmployeesPageProps {
   currentUser: AuthUserDTO;
@@ -18,6 +32,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
   const toast = useToast();
   const [users, setUsers] = useState<EmployeeDTO[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Create modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -33,6 +48,9 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
   const [editActive, setEditActive] = useState(true);
   const [savingEdit, setSavingEdit] = useState(false);
 
+  // Safe confirmation before activating/deactivating
+  const [toggleTarget, setToggleTarget] = useState<EmployeeDTO | null>(null);
+
   // Reset password modal
   const [resetUser, setResetUser] = useState<EmployeeDTO | null>(null);
   const [resetPassword, setResetPassword] = useState('');
@@ -42,11 +60,14 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const list = await unwrapApi(window.api.employees.list());
       setUsers(list);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to load user accounts');
+      const msg = err instanceof Error ? err.message : 'Failed to load user accounts';
+      setLoadError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -121,20 +142,22 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
     }
   };
 
-  const handleToggleActive = async (user: EmployeeDTO) => {
-    try {
-      await unwrapApi(
-        window.api.employees.update({
-          id: user.id,
-          displayName: user.displayName,
-          isActive: !user.isActive,
-        }),
-      );
-      toast.success(user.isActive ? 'Account deactivated.' : 'Account activated.');
-      await loadUsers();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Unable to change account status');
-    }
+  const handleConfirmToggleActive = async () => {
+    if (!toggleTarget) return;
+    await unwrapApi(
+      window.api.employees.update({
+        id: toggleTarget.id,
+        displayName: toggleTarget.displayName,
+        isActive: !toggleTarget.isActive,
+      }),
+    );
+    toast.success(
+      toggleTarget.isActive
+        ? `${toggleTarget.displayName} deactivated and signed out.`
+        : `${toggleTarget.displayName} activated.`,
+    );
+    setToggleTarget(null);
+    await loadUsers();
   };
 
   const handleResetPassword = async (e: React.FormEvent) => {
@@ -175,99 +198,121 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
   const adminCount = users.filter((u) => u.role === 'ADMIN' && u.isActive).length;
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-bold text-olive-dark">Employees & User Access</h2>
-          <p className="text-xs text-olive-muted">
-            Create and manage staff login credentials. Employee accounts cannot apply discounts,
-            edit Settings, or access backups.
+    <div className="space-y-6">
+      <PageHeader
+        title="Employees"
+        subtitle="Manage counter staff accounts. Employees cannot apply discounts, edit Settings, or restore backups."
+        actions={
+          <Button
+            icon={<Plus strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+            onClick={() => setCreateOpen(true)}
+          >
+            Add Employee
+          </Button>
+        }
+      />
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="rounded-[12px] border border-olive-border bg-white p-4">
+          <div className="flex items-center justify-between">
+            <p className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+              Total Staff Accounts
+            </p>
+            <Users strokeWidth={1.75} className="h-[18px] w-[18px] text-olive-primary" />
+          </div>
+          <p className="mt-2 text-[24px] font-bold leading-none tabular-nums text-olive-dark">
+            {employeeCount}
           </p>
         </div>
-        <Button onClick={() => setCreateOpen(true)}>
-          <Plus className="h-4 w-4" />
-          Add Employee
-        </Button>
+
+        <div className="rounded-[12px] border border-olive-border bg-white p-4">
+          <div className="flex items-center justify-between">
+            <p className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+              Active Employees
+            </p>
+            <UserCheck strokeWidth={1.75} className="h-[18px] w-[18px] text-olive-success" />
+          </div>
+          <p className="mt-2 text-[24px] font-bold leading-none tabular-nums text-olive-success">
+            {activeEmployees}
+          </p>
+        </div>
+
+        <div className="rounded-[12px] border border-olive-border bg-white p-4">
+          <div className="flex items-center justify-between">
+            <p className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+              Active Administrators
+            </p>
+            <Shield strokeWidth={1.75} className="h-[18px] w-[18px] text-olive-primary" />
+          </div>
+          <p className="mt-2 text-[24px] font-bold leading-none tabular-nums text-olive-dark">
+            {adminCount}
+          </p>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Card className="p-4">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-olive-muted">Total Staff Accounts</p>
-            <Users className="h-4 w-4 text-olive-primary" />
-          </div>
-          <p className="mt-1.5 text-2xl font-bold text-olive-dark">{employeeCount}</p>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-olive-muted">Active Employees</p>
-            <UserCheck className="h-4 w-4 text-olive-success" />
-          </div>
-          <p className="mt-1.5 text-2xl font-bold text-olive-success">{activeEmployees}</p>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-olive-muted">Active Administrators</p>
-            <Shield className="h-4 w-4 text-olive-primary" />
-          </div>
-          <p className="mt-1.5 text-2xl font-bold text-olive-dark">{adminCount}</p>
-        </Card>
-      </div>
-
-      <Card className="overflow-hidden">
+      <Card>
         {loading ? (
-          <div className="p-8 text-center text-sm text-olive-muted">Loading user accounts...</div>
+          <LoadingState label="Loading user accounts..." />
+        ) : loadError ? (
+          <div className="p-4">
+            <ErrorState message={loadError} onRetry={() => void loadUsers()} />
+          </div>
         ) : users.length === 0 ? (
           <EmptyState
-            icon={<Users className="h-8 w-8" />}
+            icon={<Users strokeWidth={1.75} className="h-[18px] w-[18px]" />}
             title="No user accounts found"
-            description="Add an employee account to allow staff to sign in and bill customers."
+            description="Create an employee account to allow counter staff to sign in and create bills."
+            action={<Button onClick={() => setCreateOpen(true)}>Add Employee</Button>}
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-olive-border bg-olive-pale text-xs uppercase text-olive-muted">
+            <table className="ui-table text-[13px]">
+              <thead>
                 <tr>
-                  <th className="px-4 py-3 font-semibold">User</th>
-                  <th className="px-4 py-3 font-semibold">Username</th>
-                  <th className="px-4 py-3 font-semibold">Role</th>
-                  <th className="px-4 py-3 font-semibold">Status</th>
-                  <th className="px-4 py-3 font-semibold">Last Sign In</th>
-                  <th className="px-4 py-3 text-right font-semibold">Actions</th>
+                  <th>User</th>
+                  <th>Username</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th>Last Sign In</th>
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-olive-border">
+              <tbody>
                 {users.map((u) => (
-                  <tr key={u.id} className="hover:bg-olive-pale/40">
-                    <td className="px-4 py-3 font-medium text-olive-ink">
-                      {u.displayName}
-                      {u.id === currentUser.id && (
-                        <span className="ml-2 rounded bg-olive-light px-1.5 py-0.5 text-[10px] font-semibold text-olive-deep">
-                          You
-                        </span>
-                      )}
+                  <tr key={u.id}>
+                    <td>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-olive-ink">{u.displayName}</span>
+                        {u.id === currentUser.id && <Badge tone="olive">You</Badge>}
+                      </div>
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-olive-muted">{u.username}</td>
-                    <td className="px-4 py-3">
+                    <td className="font-mono text-[12px] text-olive-muted">{u.username}</td>
+                    <td>
                       <Badge tone={u.role === 'ADMIN' ? 'olive' : 'slate'}>{u.role}</Badge>
                     </td>
-                    <td className="px-4 py-3">
-                      <Badge tone={u.isActive ? 'green' : 'red'}>
-                        {u.isActive ? 'Active' : 'Inactive'}
-                      </Badge>
+                    <td>
+                      <StatusBadge status={u.isActive ? 'ACTIVE' : 'INACTIVE'} />
                     </td>
-                    <td className="px-4 py-3 text-xs text-olive-muted">
-                      {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('en-IN') : 'Never'}
+                    <td className="whitespace-nowrap text-[12px] tabular-nums text-olive-muted">
+                      {u.lastLoginAt
+                        ? `${formatDateDDMMYYYY(u.lastLoginAt)} ${u.lastLoginAt.slice(11, 16)}`
+                        : 'Never'}
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <Button variant="ghost" size="sm" onClick={() => openEditModal(u)} title="Edit">
-                          <Edit2 className="h-3.5 w-3.5" />
+                    <td className="whitespace-nowrap text-right">
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={<Edit2 strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                          onClick={() => openEditModal(u)}
+                          title={`Edit ${u.displayName}`}
+                        >
                           Edit
                         </Button>
                         <Button
                           variant="ghost"
                           size="sm"
+                          icon={<KeyRound strokeWidth={1.75} className="h-[18px] w-[18px]" />}
                           onClick={() => {
                             setResetUser(u);
                             setResetPassword('');
@@ -276,17 +321,23 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
                           }}
                           title="Reset Password"
                         >
-                          <KeyRound className="h-3.5 w-3.5" />
                           Reset Password
                         </Button>
                         {u.id !== currentUser.id && (
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => void handleToggleActive(u)}
-                            title={u.isActive ? 'Deactivate' : 'Activate'}
+                            icon={
+                              <Power
+                                strokeWidth={1.75}
+                                className={`h-[18px] w-[18px] ${
+                                  u.isActive ? 'text-olive-danger' : 'text-olive-success'
+                                }`}
+                              />
+                            }
+                            onClick={() => setToggleTarget(u)}
+                            title={u.isActive ? 'Deactivate Account' : 'Activate Account'}
                           >
-                            <Power className="h-3.5 w-3.5" />
                             {u.isActive ? 'Deactivate' : 'Activate'}
                           </Button>
                         )}
@@ -305,15 +356,27 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="Add Employee Account"
+        subtitle="Staff accounts receive billing, customer, product, purchase, stock view, and report view access."
         maxWidthClass="max-w-md"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setCreateOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="create-employee-form" loading={savingCreate}>
+              Create Employee
+            </Button>
+          </>
+        }
       >
-        <form onSubmit={handleCreateEmployee} className="space-y-4">
-          <div className="rounded-[8px] border border-olive-border bg-olive-pale px-3 py-2 text-xs text-olive-dark">
-            New accounts are assigned the <strong>EMPLOYEE</strong> role (billing, products,
-            customers, purchases, stock view, and reports view; no discounts, settings, or backups).
+        <form id="create-employee-form" onSubmit={handleCreateEmployee} className="space-y-4">
+          <div className="rounded-[8px] border border-olive-border bg-olive-pale px-3 py-2.5 text-[12px] text-olive-dark">
+            Assigned Role: <strong>EMPLOYEE</strong> (discounts, Settings, and Backups are
+            disabled).
           </div>
           <Input
-            label="Username *"
+            label="Username"
+            required
             placeholder="e.g., billing_staff1"
             value={newUsername}
             onChange={(e) => setNewUsername(e.target.value)}
@@ -326,32 +389,30 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
             onChange={(e) => setNewDisplayName(e.target.value)}
           />
           <div className="space-y-1">
-            <label className="block text-xs font-medium text-olive-ink">Initial Password *</label>
+            <label className="block text-[12px] font-semibold text-olive-ink">
+              Initial Password<span className="ml-0.5 text-olive-danger">*</span>
+            </label>
             <div className="relative">
               <input
                 type={showNewPassword ? 'text' : 'password'}
                 placeholder="At least 6 characters"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full rounded-[8px] border border-olive-border bg-white py-2 pl-3 pr-10 text-sm text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-primary/20"
+                className="h-10 w-full rounded-[8px] border border-olive-border bg-white pl-3 pr-10 text-[14px] text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
               />
               <button
                 type="button"
                 onClick={() => setShowNewPassword((p) => !p)}
                 aria-label={showNewPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-olive-muted hover:bg-olive-pale"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-[6px] p-1 text-olive-muted hover:bg-olive-pale"
               >
-                {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {showNewPassword ? (
+                  <EyeOff strokeWidth={1.75} className="h-[18px] w-[18px]" />
+                ) : (
+                  <Eye strokeWidth={1.75} className="h-[18px] w-[18px]" />
+                )}
               </button>
             </div>
-          </div>
-          <div className="flex justify-end gap-2 border-t border-olive-border pt-3">
-            <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={savingCreate}>
-              Create Employee
-            </Button>
           </div>
         </form>
       </Modal>
@@ -360,17 +421,28 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
       <Modal
         open={Boolean(editingUser)}
         onClose={() => setEditingUser(null)}
-        title={`Edit Account: ${editingUser?.username ?? ''}`}
+        title={`Edit Account — ${editingUser?.username ?? ''}`}
         maxWidthClass="max-w-sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setEditingUser(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="edit-employee-form" loading={savingEdit}>
+              Save Changes
+            </Button>
+          </>
+        }
       >
-        <form onSubmit={handleUpdateUser} className="space-y-4">
+        <form id="edit-employee-form" onSubmit={handleUpdateUser} className="space-y-4">
           <Input
-            label="Display Name *"
+            label="Display Name"
+            required
             value={editDisplayName}
             onChange={(e) => setEditDisplayName(e.target.value)}
             autoFocus
           />
-          <label className="flex items-center gap-2 text-sm text-olive-ink">
+          <label className="flex items-center gap-2 text-[14px] text-olive-ink">
             <input
               type="checkbox"
               checked={editActive}
@@ -380,14 +452,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
             />
             <span>Account Active</span>
           </label>
-          <div className="flex justify-end gap-2 border-t border-olive-border pt-3">
-            <Button type="button" variant="secondary" onClick={() => setEditingUser(null)}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={savingEdit}>
-              Save Changes
-            </Button>
-          </div>
         </form>
       </Modal>
 
@@ -395,12 +459,24 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
       <Modal
         open={Boolean(resetUser)}
         onClose={() => setResetUser(null)}
-        title={`Reset Password: ${resetUser?.displayName ?? ''}`}
+        title={`Reset Password — ${resetUser?.displayName ?? ''}`}
         maxWidthClass="max-w-sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setResetUser(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="reset-password-form" loading={savingReset}>
+              Reset Password
+            </Button>
+          </>
+        }
       >
-        <form onSubmit={handleResetPassword} className="space-y-4">
+        <form id="reset-password-form" onSubmit={handleResetPassword} className="space-y-4">
           <div className="space-y-1">
-            <label className="block text-xs font-medium text-olive-ink">New Password *</label>
+            <label className="block text-[12px] font-semibold text-olive-ink">
+              New Password<span className="ml-0.5 text-olive-danger">*</span>
+            </label>
             <div className="relative">
               <input
                 type={showResetPassword ? 'text' : 'password'}
@@ -408,34 +484,46 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
                 value={resetPassword}
                 onChange={(e) => setResetPassword(e.target.value)}
                 autoFocus
-                className="w-full rounded-[8px] border border-olive-border bg-white py-2 pl-3 pr-10 text-sm text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-primary/20"
+                className="h-10 w-full rounded-[8px] border border-olive-border bg-white pl-3 pr-10 text-[14px] text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
               />
               <button
                 type="button"
                 onClick={() => setShowResetPassword((p) => !p)}
                 aria-label={showResetPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-olive-muted hover:bg-olive-pale"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-[6px] p-1 text-olive-muted hover:bg-olive-pale"
               >
-                {showResetPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {showResetPassword ? (
+                  <EyeOff strokeWidth={1.75} className="h-[18px] w-[18px]" />
+                ) : (
+                  <Eye strokeWidth={1.75} className="h-[18px] w-[18px]" />
+                )}
               </button>
             </div>
           </div>
           <Input
-            label="Confirm New Password *"
+            label="Confirm New Password"
+            required
             type={showResetPassword ? 'text' : 'password'}
             value={resetConfirm}
             onChange={(e) => setResetConfirm(e.target.value)}
           />
-          <div className="flex justify-end gap-2 border-t border-olive-border pt-3">
-            <Button type="button" variant="secondary" onClick={() => setResetUser(null)}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={savingReset}>
-              Reset Password
-            </Button>
-          </div>
         </form>
       </Modal>
+
+      {/* Safe Confirmation Before Activating / Deactivating */}
+      <ConfirmDialog
+        open={!!toggleTarget}
+        onClose={() => setToggleTarget(null)}
+        onConfirm={handleConfirmToggleActive}
+        title={toggleTarget?.isActive ? 'Deactivate Employee Account?' : 'Activate Employee Account?'}
+        message={
+          toggleTarget?.isActive
+            ? `Deactivating "${toggleTarget.displayName}" (${toggleTarget.username}) immediately ends their active session and blocks sign-in until reactivated.`
+            : `Reactivate "${toggleTarget?.displayName}" (${toggleTarget?.username}) so they can sign in again?`
+        }
+        confirmLabel={toggleTarget?.isActive ? 'Deactivate Account' : 'Activate Account'}
+        variant={toggleTarget?.isActive ? 'danger' : 'primary'}
+      />
     </div>
   );
 };

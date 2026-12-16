@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   DatabaseBackup,
   Download,
   RotateCcw,
@@ -14,10 +15,13 @@ import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { ErrorState } from '../components/ui/ErrorState';
 import { Input } from '../components/ui/Input';
+import { LoadingState } from '../components/ui/LoadingState';
+import { PageHeader } from '../components/ui/PageHeader';
 import { Select } from '../components/ui/Select';
 import { useToast } from '../hooks/useToast';
-import { unwrapApi } from '../lib/api';
+import { formatDateDDMMYYYY, unwrapApi } from '../lib/api';
 
 interface SettingsPageProps {
   onSettingsSaved?: (settings: BusinessSettingsDTO) => void;
@@ -26,6 +30,7 @@ interface SettingsPageProps {
 export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) => {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<BusinessSettingsDTO | null>(null);
 
@@ -37,6 +42,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
 
   const loadAll = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [sett, list] = await Promise.all([
         unwrapApi(window.api.settings.get()),
@@ -45,14 +51,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
       setForm(sett);
       setBackups(list);
     } catch (err) {
-      toast.error('Failed to load settings', err instanceof Error ? err.message : undefined);
+      const msg = err instanceof Error ? err.message : 'Unable to load settings';
+      setLoadError(msg);
+      toast.error('Failed to load settings', msg);
     } finally {
       setLoading(false);
     }
   }, [toast]);
 
   useEffect(() => {
-    loadAll();
+    void loadAll();
   }, [loadAll]);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -91,9 +99,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
   const handleCreateBackup = async () => {
     setBackupWorking(true);
     try {
-      const created = await unwrapApi(
-        window.api.backup.createNow('Manual backup from Settings'),
-      );
+      const created = await unwrapApi(window.api.backup.createNow('Manual backup from Settings'));
       toast.success('Database backup created', created.fileName);
       setBackups(await unwrapApi(window.api.backup.list()));
     } catch (err) {
@@ -120,291 +126,321 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
 
   const handleRestoreConfirm = async () => {
     const res = await unwrapApi(window.api.backup.restoreFromFile(restoreTargetPath));
-    toast.success(
-      'Database restored',
-      `Safety snapshot saved: ${res.preRestoreBackup}`,
-    );
+    toast.success('Database restored', `Safety snapshot saved: ${res.preRestoreBackup}`);
     setRestoreConfirmOpen(false);
     setRestoreTargetPath(undefined);
     await loadAll();
   };
 
-  if (loading || !form) {
-    return (
-      <div className="flex h-64 items-center justify-center text-sm text-olive-muted">
-        Loading settings...
-      </div>
-    );
-  }
-
   const lastBackup = backups[0];
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <form onSubmit={handleSave} className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold text-olive-dark">Settings</h2>
-            <p className="text-xs text-olive-muted">
-              Manage GARUDA PACKS business profile, invoice settings, and database backups.
-            </p>
-          </div>
-          <Button type="submit" loading={saving} icon={<Save className="h-4 w-4" />}>
-            Save Settings
-          </Button>
-        </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Settings & Backup"
+        subtitle="Manage GARUDA PACKS business details, invoice numbering, and local SQLite backups."
+        actions={
+          form ? (
+            <Button
+              type="submit"
+              form="garuda-settings-form"
+              loading={saving}
+              icon={<Save strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+            >
+              Save Settings
+            </Button>
+          ) : undefined
+        }
+      />
 
-        {/* 1. Business Profile */}
-        <Card title="Business Profile" subtitle="Details shown on GARUDA PACKS invoices">
-          <div className="space-y-4 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-[10px] border border-olive-border bg-olive-pale/50 p-3.5">
-              <GarudaLogo logoDataUrl={form.logoDataUrl} size="lg" subtitle="Invoice & App Logo" />
-              <div className="flex items-center gap-2">
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-[8px] border border-olive-border bg-white px-3 py-1.5 text-xs font-medium text-olive-dark shadow-sm hover:bg-olive-pale">
-                  <Upload className="h-3.5 w-3.5 text-olive-primary" />
-                  Upload Logo
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/svg+xml,image/webp"
-                    onChange={handleLogoFileChange}
-                    className="hidden"
+      {loading && !form ? (
+        <LoadingState label="Loading settings..." />
+      ) : loadError && !form ? (
+        <ErrorState message={loadError} onRetry={() => void loadAll()} />
+      ) : form ? (
+        <div className="max-w-5xl space-y-6">
+          <form id="garuda-settings-form" onSubmit={handleSave} className="space-y-6">
+            {/* 1. Business Profile */}
+            <Card title="Business Profile" subtitle="Details printed on GARUDA PACKS A4 invoices">
+              <div className="space-y-4 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-[12px] border border-olive-border bg-olive-pale/60 p-4">
+                  <GarudaLogo
+                    logoDataUrl={form.logoDataUrl}
+                    size="lg"
+                    subtitle="Invoice & Application Logo"
                   />
-                </label>
-                {form.logoDataUrl && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    icon={<Trash2 className="h-3.5 w-3.5 text-olive-error" />}
-                    onClick={() => setForm({ ...form, logoDataUrl: '' })}
+                  <div className="flex items-center gap-2">
+                    <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-[8px] border border-olive-border bg-white px-4 text-[14px] font-semibold text-olive-ink transition-colors hover:bg-olive-pale">
+                      <Upload strokeWidth={1.75} className="h-[18px] w-[18px] text-olive-primary" />
+                      Upload Logo
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/svg+xml,image/webp"
+                        onChange={handleLogoFileChange}
+                        className="hidden"
+                      />
+                    </label>
+                    {form.logoDataUrl && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        icon={
+                          <Trash2
+                            strokeWidth={1.75}
+                            className="h-[18px] w-[18px] text-olive-danger"
+                          />
+                        }
+                        onClick={() => setForm({ ...form, logoDataUrl: '' })}
+                      >
+                        Reset
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <Input
+                    label="Business Name"
+                    required
+                    value={form.businessName}
+                    onChange={(e) => setForm({ ...form, businessName: e.target.value })}
+                  />
+                  <Input
+                    label="Phone Number"
+                    value={form.phone}
+                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    placeholder="e.g. 9876543210"
+                  />
+                </div>
+
+                <Input
+                  label="Address"
+                  value={form.address}
+                  onChange={(e) => setForm({ ...form, address: e.target.value })}
+                  placeholder="Shop / Godown address, city, pincode"
+                />
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <Input
+                    label="GSTIN"
+                    value={form.gstin}
+                    maxLength={15}
+                    className="font-mono uppercase"
+                    placeholder="33ABCDE1234F1Z5"
+                    onChange={(e) => {
+                      const gstin = e.target.value.toUpperCase();
+                      const detectedCode = extractStateCodeFromGstin(gstin);
+                      const detectedState = INDIAN_STATES.find((s) => s.code === detectedCode);
+                      setForm({
+                        ...form,
+                        gstin,
+                        ...(detectedCode
+                          ? { stateCode: detectedCode, stateName: detectedState?.name ?? form.stateName }
+                          : {}),
+                      });
+                    }}
+                  />
+                  <Select
+                    label="State"
+                    required
+                    value={form.stateCode}
+                    onChange={(e) => {
+                      const code = e.target.value;
+                      const st = INDIAN_STATES.find((s) => s.code === code);
+                      setForm({ ...form, stateCode: code, stateName: st?.name ?? '' });
+                    }}
                   >
-                    Reset
-                  </Button>
-                )}
+                    <option value="">Select State...</option>
+                    {INDIAN_STATES.map((s) => (
+                      <option key={s.code} value={s.code}>
+                        {s.code} — {s.name}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              </div>
+            </Card>
+
+            {/* 2. Invoice Settings */}
+            <Card title="Invoice Settings" subtitle="Invoice numbering, layout format, and stock rules">
+              <div className="space-y-4 p-5">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <Input
+                    label="Invoice Prefix"
+                    required
+                    value={form.invoicePrefix}
+                    className="font-mono uppercase"
+                    onChange={(e) =>
+                      setForm({ ...form, invoicePrefix: e.target.value.toUpperCase() })
+                    }
+                  />
+                  <Input
+                    label="Next Invoice Number"
+                    type="number"
+                    min={1}
+                    required
+                    value={form.nextInvoiceNumber}
+                    onChange={(e) =>
+                      setForm({ ...form, nextInvoiceNumber: Number(e.target.value) || 1 })
+                    }
+                  />
+                  <Select
+                    label="Default Invoice Format"
+                    value={form.defaultInvoiceFormat}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        defaultInvoiceFormat: e.target.value as 'A4_GST' | 'A4_COMPACT',
+                      })
+                    }
+                  >
+                    <option value="A4_GST">A4 Standard GST Invoice</option>
+                    <option value="A4_COMPACT">A4 Compact Invoice</option>
+                  </Select>
+                </div>
+
+                <div className="flex flex-wrap gap-6 pt-1">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] font-medium text-olive-ink">
+                    <input
+                      type="checkbox"
+                      checked={form.enableRoundOff}
+                      onChange={(e) => setForm({ ...form, enableRoundOff: e.target.checked })}
+                      className="h-4 w-4 rounded border-olive-border accent-olive-primary"
+                    />
+                    Round Off Invoice Total to Nearest Rupee
+                  </label>
+
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] font-medium text-olive-ink">
+                    <input
+                      type="checkbox"
+                      checked={form.allowNegativeStock}
+                      onChange={(e) => setForm({ ...form, allowNegativeStock: e.target.checked })}
+                      className="h-4 w-4 rounded border-olive-border accent-olive-primary"
+                    />
+                    Allow Negative Stock (Not Recommended)
+                  </label>
+                </div>
+              </div>
+            </Card>
+          </form>
+
+          {/* 3. Data Management & Backups */}
+          <Card
+            title="Database Backup & Restore"
+            subtitle="Local SQLite backup history and recovery"
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  icon={<Download strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                  onClick={() => void handleExportBackup()}
+                  loading={backupWorking}
+                >
+                  Export (.db)
+                </Button>
+                <Button
+                  type="button"
+                  icon={<DatabaseBackup strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                  onClick={() => void handleCreateBackup()}
+                  loading={backupWorking}
+                >
+                  Create Backup
+                </Button>
+              </div>
+            }
+          >
+            <div className="space-y-4 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-olive-border bg-olive-pale/60 px-4 py-3 text-[13px]">
+                <span className="font-medium text-olive-muted">Last Backup Date</span>
+                <span className="font-semibold tabular-nums text-olive-dark">
+                  {lastBackup
+                    ? `${formatDateDDMMYYYY(lastBackup.createdAt)} ${lastBackup.createdAt.slice(11, 16)}`
+                    : 'No backups yet'}
+                </span>
+              </div>
+
+              {backups.length > 0 && (
+                <div className="max-h-60 overflow-y-auto rounded-[12px] border border-olive-border">
+                  <table className="ui-table text-[13px]">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Backup File</th>
+                        <th>Type</th>
+                        <th className="text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {backups.slice(0, 10).map((b) => (
+                        <tr key={b.id}>
+                          <td className="whitespace-nowrap text-[12px] tabular-nums text-olive-muted">
+                            {formatDateDDMMYYYY(b.createdAt)} {b.createdAt.slice(11, 16)}
+                          </td>
+                          <td className="font-mono text-[12px] text-olive-dark">{b.fileName}</td>
+                          <td>
+                            <Badge tone={b.type === 'PRE_RESTORE' ? 'amber' : 'green'}>
+                              {b.type}
+                            </Badge>
+                          </td>
+                          <td className="text-right">
+                            {b.existsOnDisk ? (
+                              <Button
+                                variant="danger"
+                                size="sm"
+                                icon={<RotateCcw strokeWidth={1.75} className="h-4 w-4" />}
+                                onClick={() => {
+                                  setRestoreTargetPath(b.filePath);
+                                  setRestoreConfirmOpen(true);
+                                }}
+                              >
+                                Restore
+                              </Button>
+                            ) : (
+                              <span className="text-[12px] text-olive-muted">Moved</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Restore Risk Warning Zone */}
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-[12px] border border-[#EFC6C2] bg-[#FBEEEC] p-4">
+                <div className="flex min-w-0 items-start gap-3">
+                  <AlertTriangle
+                    strokeWidth={1.75}
+                    className="mt-0.5 h-[18px] w-[18px] shrink-0 text-olive-danger"
+                  />
+                  <div>
+                    <p className="text-[14px] font-bold text-olive-danger">
+                      Caution: Restore Replaces Current Business Data
+                    </p>
+                    <p className="mt-0.5 text-[12px] text-olive-ink">
+                      Restoring from a `.db` file overwrites your active invoices, stock, and
+                      accounts. GARUDA PACKS saves a safety snapshot (`PRE_RESTORE`) first.
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="danger"
+                  icon={<RotateCcw strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                  onClick={() => {
+                    setRestoreTargetPath(undefined);
+                    setRestoreConfirmOpen(true);
+                  }}
+                >
+                  Restore from File...
+                </Button>
               </div>
             </div>
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <Input
-                label="Business Name"
-                required
-                value={form.businessName}
-                onChange={(e) => setForm({ ...form, businessName: e.target.value })}
-              />
-              <Input
-                label="Phone Number"
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                placeholder="e.g. 9876543210"
-              />
-            </div>
-
-            <Input
-              label="Address"
-              value={form.address}
-              onChange={(e) => setForm({ ...form, address: e.target.value })}
-              placeholder="Shop / Godown address, city, pincode"
-            />
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <Input
-                label="GSTIN"
-                value={form.gstin}
-                maxLength={15}
-                className="font-mono uppercase"
-                placeholder="33ABCDE1234F1Z5"
-                onChange={(e) => {
-                  const gstin = e.target.value.toUpperCase();
-                  const detectedCode = extractStateCodeFromGstin(gstin);
-                  const detectedState = INDIAN_STATES.find((s) => s.code === detectedCode);
-                  setForm({
-                    ...form,
-                    gstin,
-                    ...(detectedCode
-                      ? { stateCode: detectedCode, stateName: detectedState?.name ?? form.stateName }
-                      : {}),
-                  });
-                }}
-              />
-              <Select
-                label="State"
-                required
-                value={form.stateCode}
-                onChange={(e) => {
-                  const code = e.target.value;
-                  const st = INDIAN_STATES.find((s) => s.code === code);
-                  setForm({ ...form, stateCode: code, stateName: st?.name ?? '' });
-                }}
-              >
-                <option value="">Select State...</option>
-                {INDIAN_STATES.map((s) => (
-                  <option key={s.code} value={s.code}>
-                    {s.code} — {s.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          </div>
-        </Card>
-
-        {/* 2. Invoice Settings */}
-        <Card title="Invoice Settings" subtitle="Invoice numbering, format, and stock rules">
-          <div className="space-y-4 p-5">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <Input
-                label="Invoice Prefix"
-                required
-                value={form.invoicePrefix}
-                className="font-mono uppercase"
-                onChange={(e) =>
-                  setForm({ ...form, invoicePrefix: e.target.value.toUpperCase() })
-                }
-              />
-              <Input
-                label="Next Invoice Number"
-                type="number"
-                min={1}
-                required
-                value={form.nextInvoiceNumber}
-                onChange={(e) =>
-                  setForm({ ...form, nextInvoiceNumber: Number(e.target.value) || 1 })
-                }
-              />
-              <Select
-                label="Default Invoice Format"
-                value={form.defaultInvoiceFormat}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    defaultInvoiceFormat: e.target.value as 'A4_GST' | 'A4_COMPACT',
-                  })
-                }
-              >
-                <option value="A4_GST">A4 Standard GST Invoice</option>
-                <option value="A4_COMPACT">A4 Compact Invoice</option>
-              </Select>
-            </div>
-
-            <div className="flex flex-wrap gap-6 pt-1">
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-olive-ink">
-                <input
-                  type="checkbox"
-                  checked={form.enableRoundOff}
-                  onChange={(e) => setForm({ ...form, enableRoundOff: e.target.checked })}
-                  className="h-4 w-4 rounded border-olive-border accent-olive-primary"
-                />
-                Round Off Invoice Total to Nearest Rupee
-              </label>
-
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-olive-ink">
-                <input
-                  type="checkbox"
-                  checked={form.allowNegativeStock}
-                  onChange={(e) => setForm({ ...form, allowNegativeStock: e.target.checked })}
-                  className="h-4 w-4 rounded border-olive-border accent-olive-primary"
-                />
-                Allow Negative Stock (Not Recommended)
-              </label>
-            </div>
-          </div>
-        </Card>
-      </form>
-
-      {/* 3. Data Management */}
-      <Card
-        title="Data Management"
-        subtitle="Create and restore local SQLite database backups"
-        actions={
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              icon={<Download className="h-3.5 w-3.5" />}
-              onClick={handleExportBackup}
-              loading={backupWorking}
-            >
-              Export (.db)
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              icon={<RotateCcw className="h-3.5 w-3.5" />}
-              onClick={() => {
-                setRestoreTargetPath(undefined);
-                setRestoreConfirmOpen(true);
-              }}
-            >
-              Restore Backup
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              icon={<DatabaseBackup className="h-3.5 w-3.5" />}
-              onClick={handleCreateBackup}
-              loading={backupWorking}
-            >
-              Create Backup
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-4 p-5">
-          <div className="flex items-center justify-between rounded-[10px] border border-olive-border bg-olive-pale/60 px-4 py-3 text-xs">
-            <span className="font-medium text-olive-muted">Last Backup Date</span>
-            <span className="font-semibold text-olive-dark">
-              {lastBackup ? lastBackup.createdAt.slice(0, 19).replace('T', ' ') : 'No backups yet'}
-            </span>
-          </div>
-
-          {backups.length > 0 && (
-            <div className="max-h-56 overflow-y-auto rounded-[10px] border border-olive-border">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-olive-border bg-olive-pale/70 text-olive-muted">
-                  <tr>
-                    <th className="px-4 py-2">Date</th>
-                    <th className="px-4 py-2">File</th>
-                    <th className="px-4 py-2">Type</th>
-                    <th className="px-4 py-2 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-olive-border/60">
-                  {backups.slice(0, 10).map((b) => (
-                    <tr key={b.id}>
-                      <td className="px-4 py-2 text-olive-muted">
-                        {b.createdAt.slice(0, 19).replace('T', ' ')}
-                      </td>
-                      <td className="px-4 py-2 font-mono text-olive-dark">{b.fileName}</td>
-                      <td className="px-4 py-2">
-                        <Badge tone={b.type === 'PRE_RESTORE' ? 'amber' : 'green'}>
-                          {b.type}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-2 text-right">
-                        {b.existsOnDisk ? (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              setRestoreTargetPath(b.filePath);
-                              setRestoreConfirmOpen(true);
-                            }}
-                          >
-                            Restore
-                          </Button>
-                        ) : (
-                          <span className="text-olive-muted">Moved</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          </Card>
         </div>
-      </Card>
+      ) : null}
 
       <ConfirmDialog
         open={restoreConfirmOpen}
@@ -415,7 +451,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
         onConfirm={handleRestoreConfirm}
         title="Restore Database Backup?"
         message="Restoring replaces your current business data with the selected backup file. A safety snapshot of your current database is saved automatically first."
-        confirmLabel="Restore Backup"
+        confirmLabel="Yes, Restore Database"
         variant="danger"
       />
     </div>
