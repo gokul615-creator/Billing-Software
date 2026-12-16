@@ -16,12 +16,19 @@ function escapeHtml(str: string | null | undefined): string {
     .replace(/"/g, '&quot;');
 }
 
+function formatDateDDMMYYYY(isoOrDate: string | null | undefined): string {
+  if (!isoOrDate) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoOrDate.trim());
+  if (!match) return isoOrDate;
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
 const DEFAULT_GARUDA_SVG = `<svg width="42" height="42" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect width="40" height="40" rx="9" fill="#556B2F"/>
-  <path d="M20 7L31 13.2V26.8L20 33L9 26.8V13.2L20 7Z" stroke="#E9EEDC" stroke-width="2" stroke-linejoin="round"/>
-  <path d="M9 13.2L20 19.5L31 13.2" stroke="#E9EEDC" stroke-width="2" stroke-linejoin="round"/>
-  <path d="M20 19.5V33" stroke="#E9EEDC" stroke-width="2" stroke-linecap="round"/>
-  <path d="M14.5 10.2L25.5 16.5" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round"/>
+  <rect width="40" height="40" rx="8" fill="#556B2F"/>
+  <path d="M20 7L31 13.2V26.8L20 33L9 26.8V13.2L20 7Z" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M9 13.2L20 19.5L31 13.2" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M20 19.5V33" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>
+  <path d="M14.5 10.2L25.5 16.5" stroke="#E9EEDC" stroke-width="1.8" stroke-linecap="round"/>
 </svg>`;
 
 export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: BusinessSettingsDTO): string {
@@ -36,7 +43,7 @@ export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: Business
   const businessStateName = getStateNameByCode(businessStateCode) || settings.stateName;
 
   const logoMarkup = settings.logoDataUrl
-    ? `<img src="${escapeHtml(settings.logoDataUrl)}" alt="${escapeHtml(businessName)}" style="width:44px;height:44px;object-fit:contain;border-radius:8px;border:1px solid #E4E8DC;" />`
+    ? `<img src="${escapeHtml(settings.logoDataUrl)}" alt="${escapeHtml(businessName)}" style="width:44px;height:44px;object-fit:contain;border-radius:8px;border:1px solid #C8D0BE;" />`
     : DEFAULT_GARUDA_SVG;
 
   const gstSummaryMap = new Map<
@@ -65,12 +72,19 @@ export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: Business
 
   const gstSummaryRows = Array.from(gstSummaryMap.values());
 
-  const statusBadge =
+  const statusWatermark =
     invoice.status === 'DRAFT'
       ? '<span class="watermark">DRAFT</span>'
       : invoice.status === 'CANCELLED'
         ? '<span class="watermark cancelled">CANCELLED</span>'
         : '';
+
+  const paymentLabel =
+    invoice.paymentStatus === 'PAID'
+      ? 'Paid'
+      : invoice.paymentStatus === 'PARTIAL'
+        ? 'Partial'
+        : 'Unpaid';
 
   return `<!doctype html>
 <html>
@@ -78,42 +92,190 @@ export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: Business
   <meta charset="UTF-8" />
   <title>${escapeHtml(businessName)} - Tax Invoice ${escapeHtml(invoice.invoiceNumber)}</title>
   <style>
-    @page { size: A4; margin: ${isCompact ? '9mm' : '12mm'}; }
-    * { box-sizing: border-box; }
-    body { font-family: 'Segoe UI', Arial, sans-serif; color: #283226; margin: 0; font-size: ${isCompact ? '10px' : '11px'}; line-height: 1.4; background: #fff; }
-    .sheet { position: relative; border: 1.5px solid #556B2F; border-radius: 6px; padding: ${isCompact ? '12px' : '16px'}; }
-    .accent-bar { height: 5px; background: #556B2F; border-radius: 3px 3px 0 0; margin: ${isCompact ? '-12px -12px 10px -12px' : '-16px -16px 12px -16px'}; }
-    .watermark { position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%) rotate(-25deg); font-size: 72px; font-weight: 800; color: rgba(85,107,47,0.10); pointer-events: none; letter-spacing: 8px; }
-    .watermark.cancelled { color: rgba(198,91,80,0.14); }
-    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1.5px solid #E4E8DC; padding-bottom: 10px; margin-bottom: 12px; }
+    @page { size: A4; margin: ${isCompact ? '9mm' : '11mm'}; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    body {
+      font-family: 'Segoe UI', Arial, sans-serif;
+      color: #1F271D;
+      margin: 0;
+      font-size: ${isCompact ? '10px' : '11px'};
+      line-height: 1.4;
+      background: #FFFFFF;
+    }
+    .sheet {
+      position: relative;
+      border: 1.5px solid #3F5125;
+      border-radius: 6px;
+      padding: ${isCompact ? '12px' : '15px'};
+    }
+    .accent-bar {
+      height: 4px;
+      background: #556B2F;
+      border-radius: 3px 3px 0 0;
+      margin: ${isCompact ? '-12px -12px 10px -12px' : '-15px -15px 12px -15px'};
+    }
+    .watermark {
+      position: fixed;
+      top: 46%;
+      left: 50%;
+      transform: translate(-50%, -50%) rotate(-24deg);
+      font-size: 68px;
+      font-weight: 800;
+      color: rgba(63, 81, 37, 0.12);
+      pointer-events: none;
+      letter-spacing: 8px;
+      z-index: 0;
+    }
+    .watermark.cancelled { color: rgba(166, 61, 50, 0.14); }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 14px;
+      border-bottom: 1.5px solid #3F5125;
+      padding-bottom: 10px;
+      margin-bottom: 11px;
+    }
     .brand-row { display: flex; align-items: flex-start; gap: 10px; }
-    .company h1 { margin: 0 0 2px 0; font-size: 18px; color: #34452A; letter-spacing: 0.4px; }
-    .company p { margin: 1px 0; color: #545C4F; font-size: 10px; }
-    .doc-title { text-align: right; }
-    .doc-title h2 { margin: 0; font-size: 15px; letter-spacing: 1px; color: #556B2F; }
-    .doc-title p { margin: 2px 0; font-size: 10px; }
-    .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
-    .box { border: 1px solid #E4E8DC; border-radius: 6px; padding: 8px 10px; background: #F8F9F4; }
-    .box h3 { margin: 0 0 4px 0; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.6px; color: #556B2F; }
-    .box p { margin: 1.5px 0; }
-    table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
-    th, td { border: 1px solid #E4E8DC; padding: ${isCompact ? '4px 5px' : '5px 6px'}; font-size: 10px; }
-    th { background: #F3F6EC; font-weight: 700; text-align: left; color: #34452A; }
-    .num { text-align: right; font-variant-numeric: tabular-nums; }
-    .mono { font-family: Consolas, monospace; }
-    .bottom-grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 12px; margin-top: 8px; }
-    .totals-table td { border: 1px solid #E4E8DC; padding: 4px 8px; }
-    .totals-table tr.grand td { background: #E9EEDC; font-weight: 700; font-size: 12px; color: #34452A; }
-    .words { border: 1px solid #E4E8DC; background: #F3F6EC; border-radius: 4px; padding: 6px 8px; margin-bottom: 8px; font-size: 10px; }
-    .footer { display: flex; justify-content: space-between; margin-top: 16px; padding-top: 10px; border-top: 1px dashed #CBD2C0; font-size: 10px; }
-    .sign { text-align: right; min-width: 180px; }
-    .sign-line { margin-top: 32px; border-top: 1px solid #3F5125; padding-top: 3px; font-weight: 600; color: #34452A; }
+    .company h1 {
+      margin: 0 0 2px 0;
+      font-size: 18px;
+      font-weight: 800;
+      color: #283226;
+      letter-spacing: 0.4px;
+    }
+    .company p { margin: 1px 0; color: #3D4539; font-size: 10px; }
+    .doc-title { text-align: right; min-width: 195px; }
+    .doc-title h2 {
+      margin: 0 0 3px 0;
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      color: #556B2F;
+    }
+    .doc-title p { margin: 2px 0; font-size: 10px; color: #1F271D; }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 10px;
+      margin-bottom: 11px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .box {
+      border: 1px solid #AEB8A3;
+      border-radius: 5px;
+      padding: 8px 10px;
+      background: #F8F9F4;
+    }
+    .box h3 {
+      margin: 0 0 4px 0;
+      font-size: 9.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: #3F5125;
+      border-bottom: 1px solid #D5DCCB;
+      padding-bottom: 3px;
+    }
+    .box p { margin: 2px 0; color: #1F271D; }
+    table.items-table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+    table.items-table thead { display: table-header-group; }
+    table.items-table tr { break-inside: avoid; page-break-inside: avoid; }
+    table.items-table th,
+    table.items-table td {
+      border: 1px solid #C5CDBB;
+      padding: ${isCompact ? '4px 5px' : '5px 6px'};
+      font-size: 10px;
+      vertical-align: top;
+    }
+    table.items-table th {
+      background: #E9EEDC;
+      font-weight: 700;
+      text-align: left;
+      color: #1F271D;
+      border-bottom: 1.5px solid #3F5125;
+    }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .mono { font-family: Consolas, 'Courier New', monospace; }
+    .words {
+      border: 1px solid #C5CDBB;
+      background: #F3F6EC;
+      border-radius: 4px;
+      padding: 6px 9px;
+      margin-bottom: 10px;
+      font-size: 10px;
+      color: #1F271D;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .bottom-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 12px;
+      align-items: start;
+      margin-top: 6px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    table.tax-table,
+    table.totals-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    table.tax-table th,
+    table.tax-table td {
+      border: 1px solid #C5CDBB;
+      padding: 4px 6px;
+      font-size: 9.5px;
+    }
+    table.tax-table th {
+      background: #F3F6EC;
+      font-weight: 700;
+      color: #1F271D;
+      text-align: left;
+    }
+    table.totals-table td {
+      border: 1px solid #C5CDBB;
+      padding: 4px 8px;
+      font-size: 10.5px;
+      color: #1F271D;
+    }
+    table.totals-table tr.grand td {
+      background: #E9EEDC;
+      border-top: 2px solid #3F5125;
+      border-bottom: 2px solid #3F5125;
+      font-weight: 800;
+      font-size: 14px;
+      padding: 7px 8px;
+      color: #1F271D;
+    }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      margin-top: 16px;
+      padding-top: 10px;
+      border-top: 1px dashed #8F9A84;
+      font-size: 10px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .sign { text-align: right; min-width: 185px; }
+    .sign-line {
+      margin-top: 30px;
+      border-top: 1px solid #283226;
+      padding-top: 3px;
+      font-weight: 700;
+      color: #1F271D;
+    }
   </style>
 </head>
 <body>
   <div class="sheet">
     <div class="accent-bar"></div>
-    ${statusBadge}
+    ${statusWatermark}
     <div class="header">
       <div class="brand-row">
         ${logoMarkup}
@@ -125,14 +287,14 @@ export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: Business
             ${businessGstin ? `<strong>GSTIN:</strong> <span class="mono">${escapeHtml(businessGstin)}</span>` : 'GSTIN: Unregistered'}
             ${businessStateCode ? ` | <strong>State:</strong> ${escapeHtml(businessStateName)} (${escapeHtml(businessStateCode)})` : ''}
           </p>
-          ${settings.phone ? `<p>Ph: ${escapeHtml(settings.phone)}</p>` : ''}
+          ${settings.phone ? `<p><strong>Ph:</strong> ${escapeHtml(settings.phone)}</p>` : ''}
         </div>
       </div>
       <div class="doc-title">
         <h2>TAX INVOICE</h2>
         <p><strong>Invoice #:</strong> <span class="mono">${escapeHtml(invoice.invoiceNumber)}</span></p>
-        <p><strong>Date:</strong> ${escapeHtml(invoice.invoiceDate.slice(0, 10))}</p>
-        ${invoice.dueDate ? `<p><strong>Due Date:</strong> ${escapeHtml(invoice.dueDate.slice(0, 10))}</p>` : ''}
+        <p><strong>Date:</strong> ${escapeHtml(formatDateDDMMYYYY(invoice.invoiceDate))}</p>
+        ${invoice.dueDate ? `<p><strong>Due Date:</strong> ${escapeHtml(formatDateDDMMYYYY(invoice.dueDate))}</p>` : ''}
         <p><strong>Supply:</strong> ${isInterState ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)'}</p>
       </div>
     </div>
@@ -146,34 +308,34 @@ export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: Business
           ${invoice.customerGstin ? `<strong>GSTIN:</strong> <span class="mono">${escapeHtml(invoice.customerGstin)}</span>` : 'GSTIN: Unregistered'}
           ${invoice.customerStateCode ? ` | <strong>State:</strong> ${escapeHtml(invoice.customerStateName || getStateNameByCode(invoice.customerStateCode))} (${escapeHtml(invoice.customerStateCode)})` : ''}
         </p>
-        ${invoice.customerPhone ? `<p>Ph: ${escapeHtml(invoice.customerPhone)}</p>` : ''}
+        ${invoice.customerPhone ? `<p><strong>Ph:</strong> ${escapeHtml(invoice.customerPhone)}</p>` : ''}
       </div>
       <div class="box">
         <h3>Payment Summary</h3>
-        <p><strong>Status:</strong> ${escapeHtml(invoice.paymentStatus)}</p>
-        <p><strong>Amount Paid:</strong> ${escapeHtml(formatINR(invoice.paidPaise))}</p>
-        <p><strong>Balance Due:</strong> ${escapeHtml(formatINR(invoice.balancePaise))}</p>
-        ${settings.upiId ? `<p><strong>UPI ID:</strong> ${escapeHtml(settings.upiId)}</p>` : ''}
+        <p><strong>Payment Status:</strong> ${escapeHtml(paymentLabel)}</p>
+        <p><strong>Amount Paid:</strong> <span class="num">${escapeHtml(formatINR(invoice.paidPaise))}</span></p>
+        <p><strong>Balance Due:</strong> <strong class="num">${escapeHtml(formatINR(invoice.balancePaise))}</strong></p>
+        ${settings.upiId ? `<p><strong>UPI ID:</strong> <span class="mono">${escapeHtml(settings.upiId)}</span></p>` : ''}
       </div>
     </div>
 
-    <table>
+    <table class="items-table">
       <thead>
         <tr>
           <th style="width:24px;">#</th>
           <th>Product Description</th>
-          ${!isCompact ? '<th style="width:56px;">HSN</th>' : ''}
+          ${!isCompact ? '<th style="width:52px;">HSN</th>' : ''}
           <th class="num" style="width:62px;">Qty</th>
-          <th class="num" style="width:68px;">Rate</th>
-          <th class="num" style="width:58px;">Disc</th>
-          <th class="num" style="width:74px;">Taxable</th>
-          <th class="num" style="width:44px;">GST</th>
+          <th class="num" style="width:66px;">Rate</th>
+          <th class="num" style="width:56px;">Disc</th>
+          <th class="num" style="width:70px;">Taxable</th>
+          <th class="num" style="width:42px;">GST</th>
           ${
             isInterState
-              ? '<th class="num" style="width:68px;">IGST</th>'
-              : '<th class="num" style="width:60px;">CGST</th><th class="num" style="width:60px;">SGST</th>'
+              ? '<th class="num" style="width:66px;">IGST</th>'
+              : '<th class="num" style="width:58px;">CGST</th><th class="num" style="width:58px;">SGST</th>'
           }
-          <th class="num" style="width:78px;">Amount</th>
+          <th class="num" style="width:76px;">Amount</th>
         </tr>
       </thead>
       <tbody>
@@ -181,7 +343,7 @@ export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: Business
           .map(
             (item, idx) => `<tr>
           <td>${idx + 1}</td>
-          <td><strong>${escapeHtml(item.productName)}</strong><br/><span class="mono" style="color:#73796D;font-size:9px;">${escapeHtml(item.sku)}</span></td>
+          <td><strong>${escapeHtml(item.productName)}</strong><br/><span class="mono" style="color:#4F584A;font-size:9px;">${escapeHtml(item.sku)}</span></td>
           ${!isCompact ? `<td class="mono">${escapeHtml(item.hsnCode || '—')}</td>` : ''}
           <td class="num">${escapeHtml(formatQty(item.qtyMilli, item.unit))}</td>
           <td class="num">${escapeHtml(formatINR(item.unitPricePaise, { showSymbol: false }))}</td>
@@ -208,7 +370,7 @@ export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: Business
       <div>
         ${
           !isCompact
-            ? `<table>
+            ? `<table class="tax-table">
           <thead>
             <tr>
               <th>HSN</th>
@@ -234,7 +396,7 @@ export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: Business
                   ? `<td class="num">${escapeHtml(formatINR(r.igst, { showSymbol: false }))}</td>`
                   : `<td class="num">${escapeHtml(formatINR(r.cgst, { showSymbol: false }))}</td><td class="num">${escapeHtml(formatINR(r.sgst, { showSymbol: false }))}</td>`
               }
-              <td class="num">${escapeHtml(formatINR(r.totalTax, { showSymbol: false }))}</td>
+              <td class="num"><strong>${escapeHtml(formatINR(r.totalTax, { showSymbol: false }))}</strong></td>
             </tr>`,
               )
               .join('')}
@@ -244,7 +406,7 @@ export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: Business
         }
         ${
           invoice.notes
-            ? `<div class="box" style="margin-top:4px;"><h3>Remarks</h3><p>${escapeHtml(invoice.notes)}</p></div>`
+            ? `<div class="box" style="margin-top:8px;"><h3>Remarks</h3><p>${escapeHtml(invoice.notes)}</p></div>`
             : ''
         }
       </div>
@@ -269,7 +431,7 @@ export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: Business
     <div class="footer">
       <div style="max-width:65%;">
         ${invoice.terms ? `<strong>Terms &amp; Conditions:</strong><br/>${escapeHtml(invoice.terms).replace(/\n/g, '<br/>')}` : ''}
-        ${settings.invoiceFooterNote ? `<p style="margin-top:6px;color:#556B2F;font-weight:600;">${escapeHtml(settings.invoiceFooterNote)}</p>` : ''}
+        ${settings.invoiceFooterNote ? `<p style="margin-top:6px;color:#3F5125;font-weight:700;">${escapeHtml(settings.invoiceFooterNote)}</p>` : ''}
       </div>
       <div class="sign">
         <p>For <strong>${escapeHtml(businessName)}</strong></p>
