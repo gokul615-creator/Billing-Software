@@ -35,7 +35,7 @@ async function createWindow(): Promise<void> {
     minWidth: 1120,
     minHeight: 720,
     title: 'GARUDA PACKS — Wholesale Billing & Stock Management',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#F8F9F4',
     show: false,
     autoHideMenuBar: true,
     webPreferences: {
@@ -52,6 +52,13 @@ async function createWindow(): Promise<void> {
   });
 
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    const allowedDevOrigin = !app.isPackaged && targetUrl.startsWith('http://localhost:5173');
+    const allowedFileUrl = app.isPackaged && targetUrl.startsWith('file://') && targetUrl.endsWith('/dist/index.html');
+    if (!allowedDevOrigin && !allowedFileUrl) {
+      event.preventDefault();
+    }
+  });
 
   if (!app.isPackaged) {
     await mainWindow.loadURL('http://localhost:5173');
