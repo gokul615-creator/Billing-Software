@@ -7,14 +7,17 @@ import { formatINR } from '@shared/utils/currency';
 import { formatGstRate } from '@shared/utils/gst';
 import { formatQty, milliToQty, qtyToMilli } from '@shared/utils/quantity';
 import { SearchInput } from '../components/common/SearchInput';
-import { Badge } from '../components/ui/Badge';
+import { Badge, StatusBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { CurrencyInput } from '../components/ui/CurrencyInput';
 import { EmptyState } from '../components/ui/EmptyState';
+import { ErrorState } from '../components/ui/ErrorState';
 import { Input } from '../components/ui/Input';
+import { LoadingState } from '../components/ui/LoadingState';
 import { Modal } from '../components/ui/Modal';
+import { PageHeader } from '../components/ui/PageHeader';
 import { Select } from '../components/ui/Select';
 import { useToast } from '../hooks/useToast';
 import { unwrapApi } from '../lib/api';
@@ -67,6 +70,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const [products, setProducts] = useState<ProductDTO[]>([]);
   const [categories, setCategories] = useState<CategoryDTO[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [lowStockOnly, setLowStockOnly] = useState(false);
@@ -88,6 +92,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [prods, cats] = await Promise.all([
         unwrapApi(
@@ -102,7 +107,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       setProducts(prods);
       setCategories(cats);
     } catch (err) {
-      toast.error('Failed to load products', err instanceof Error ? err.message : undefined);
+      const msg = err instanceof Error ? err.message : 'Unable to load products';
+      setLoadError(msg);
+      toast.error('Failed to load products', msg);
     } finally {
       setLoading(false);
     }
@@ -261,34 +268,35 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-olive-dark">Products &amp; Categories</h2>
-          <p className="text-xs text-olive-muted">
-            Manage disposable products, packaging items, baking supplies, prices, GST rates, and stock thresholds.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {canManageCategories && (
+    <div className="space-y-6">
+      <PageHeader
+        title="Products & Categories"
+        subtitle="Manage disposable products, packaging items, baking supplies, pricing, GST slabs, and stock alerts."
+        actions={
+          <>
+            {canManageCategories && (
+              <Button
+                variant="secondary"
+                icon={<FolderTree strokeWidth={1.75} className="h-[18px] w-[18px] text-olive-primary" />}
+                onClick={() => {
+                  setCatEditId(null);
+                  setCatName('');
+                  setCatDesc('');
+                  setCatModalOpen(true);
+                }}
+              >
+                Categories
+              </Button>
+            )}
             <Button
-              variant="outline"
-              icon={<FolderTree className="h-4 w-4 text-olive-primary" />}
-              onClick={() => {
-                setCatEditId(null);
-                setCatName('');
-                setCatDesc('');
-                setCatModalOpen(true);
-              }}
+              icon={<Plus strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+              onClick={openCreate}
             >
-              Categories
+              Add Product
             </Button>
-          )}
-          <Button icon={<Plus className="h-4 w-4" />} onClick={openCreate}>
-            Add Product
-          </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <Card>
         <div className="flex flex-wrap items-center gap-3 border-b border-olive-border p-4">
@@ -296,12 +304,13 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             value={search}
             onChange={setSearch}
             placeholder="Search by product name or product code..."
-            className="w-72 flex-1 min-w-[240px]"
+            className="min-w-[220px] flex-1"
           />
           <select
+            aria-label="Filter by product category"
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
-            className="h-9 rounded-[8px] border border-olive-border bg-white px-3 text-sm text-olive-ink focus:border-olive-primary focus:outline-none"
+            className="h-10 rounded-[8px] border border-olive-border bg-white px-3 text-[14px] text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
           >
             <option value="">All Categories</option>
             {categories.map((c) => (
@@ -310,84 +319,102 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               </option>
             ))}
           </select>
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-[8px] border border-olive-border bg-olive-pale px-3 py-1.5 text-xs font-medium text-olive-dark">
+          <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-[8px] border border-olive-border bg-olive-pale px-3 text-[13px] font-semibold text-olive-dark">
             <input
               type="checkbox"
               checked={lowStockOnly}
               onChange={(e) => setLowStockOnly(e.target.checked)}
-              className="h-3.5 w-3.5 rounded border-olive-border accent-olive-primary"
+              className="h-4 w-4 rounded border-olive-border accent-olive-primary"
             />
             Low Stock Only
           </label>
         </div>
 
         {loading ? (
-          <div className="py-12 text-center text-sm text-olive-muted">Loading products...</div>
+          <LoadingState label="Loading products..." />
+        ) : loadError ? (
+          <div className="p-4">
+            <ErrorState message={loadError} onRetry={() => void loadData()} />
+          </div>
         ) : products.length === 0 ? (
           <EmptyState
-            icon={<Package className="h-6 w-6" />}
+            icon={<Package strokeWidth={1.75} className="h-[18px] w-[18px]" />}
             title="No products found"
             description="Add your disposable, packaging, or baking supply products to start billing."
             action={<Button onClick={openCreate}>Add First Product</Button>}
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-olive-border bg-olive-pale/70 text-xs font-semibold uppercase tracking-wide text-olive-muted">
+            <table className="ui-table text-[13px]">
+              <thead>
                 <tr>
-                  <th className="px-4 py-3">Product Name</th>
-                  <th className="px-4 py-3">Code</th>
-                  <th className="px-4 py-3">Category</th>
-                  <th className="px-4 py-3">Unit</th>
-                  <th className="px-4 py-3 text-right">Purchase Price</th>
-                  <th className="px-4 py-3 text-right">Selling Price</th>
-                  <th className="px-4 py-3 text-right">GST</th>
-                  <th className="px-4 py-3 text-right">Current Stock</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th>Product Name</th>
+                  <th>Code</th>
+                  <th>Category</th>
+                  <th>Unit</th>
+                  <th className="text-right">Purchase Price</th>
+                  <th className="text-right">Selling Price</th>
+                  <th className="text-right">GST</th>
+                  <th className="text-right">Stock</th>
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-olive-border/60">
+              <tbody>
                 {products.map((p) => {
                   const isOut = p.stockMilli <= 0;
                   const isLow = p.stockMilli > 0 && p.stockMilli <= p.minStockMilli;
                   return (
-                    <tr key={p.id} className="hover:bg-olive-pale/40">
-                      <td className="px-4 py-3">
+                    <tr key={p.id}>
+                      <td>
                         <div className="flex items-center gap-2">
-                          <span className="font-medium text-olive-ink">{p.name}</span>
+                          <span
+                            className="max-w-[230px] truncate font-medium text-olive-ink"
+                            title={p.name}
+                          >
+                            {p.name}
+                          </span>
                           {!p.isActive && <Badge tone="slate">Inactive</Badge>}
                         </div>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-olive-muted">
+                      <td className="whitespace-nowrap font-mono text-[12px] text-olive-muted">
                         {p.sku}
                       </td>
-                      <td className="px-4 py-3 text-xs text-olive-muted">
+                      <td
+                        className="max-w-[150px] truncate text-olive-muted"
+                        title={p.categoryName || 'Uncategorized'}
+                      >
                         {p.categoryName || 'Uncategorized'}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-olive-dark">
+                      <td className="whitespace-nowrap text-[12px] font-semibold text-olive-dark">
                         {p.unit}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-olive-muted">
+                      <td className="whitespace-nowrap text-right tabular-nums text-olive-muted">
                         {formatINR(p.purchasePricePaise)}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-olive-dark">
+                      <td className="whitespace-nowrap text-right font-semibold tabular-nums text-olive-dark">
                         {formatINR(p.sellingPricePaise)}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right text-xs tabular-nums text-olive-muted">
+                      <td className="whitespace-nowrap text-right text-[12px] tabular-nums text-olive-muted">
                         {formatGstRate(p.gstBps)}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right">
-                        <Badge tone={isOut ? 'red' : isLow ? 'amber' : 'green'}>
-                          {formatQty(p.stockMilli, p.unit)}
-                        </Badge>
+                      <td className="whitespace-nowrap text-right">
+                        <div className="inline-flex items-center gap-2">
+                          <span className="font-semibold tabular-nums text-olive-ink">
+                            {formatQty(p.stockMilli, p.unit)}
+                          </span>
+                          <StatusBadge
+                            status={isOut ? 'OUT_OF_STOCK' : isLow ? 'LOW_STOCK' : 'IN_STOCK'}
+                          />
+                        </div>
                       </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1">
+                      <td className="whitespace-nowrap text-right">
+                        <div className="inline-flex items-center justify-end gap-1">
                           <Button
                             variant="ghost"
                             size="sm"
-                            icon={<Edit2 className="h-3.5 w-3.5" />}
+                            icon={<Edit2 strokeWidth={1.75} className="h-[18px] w-[18px]" />}
                             onClick={() => openEdit(p)}
+                            title={`Edit ${p.name}`}
                           >
                             Edit
                           </Button>
@@ -396,16 +423,23 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                icon={<Power className="h-3.5 w-3.5" />}
+                                icon={<Power strokeWidth={1.75} className="h-[18px] w-[18px]" />}
                                 onClick={() => setToggleTarget(p)}
-                                title={p.isActive ? 'Deactivate' : 'Activate'}
+                                title={p.isActive ? 'Deactivate Product' : 'Activate Product'}
+                                aria-label={p.isActive ? 'Deactivate Product' : 'Activate Product'}
                               />
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                icon={<Trash2 className="h-3.5 w-3.5 text-olive-error" />}
+                                icon={
+                                  <Trash2
+                                    strokeWidth={1.75}
+                                    className="h-[18px] w-[18px] text-olive-danger"
+                                  />
+                                }
                                 onClick={() => setDeleteTarget(p)}
                                 title="Delete Product"
+                                aria-label="Delete Product"
                               />
                             </>
                           )}
@@ -425,11 +459,11 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={form.id ? 'Edit Product' : 'Add New Product'}
-        subtitle="Enter product details, pricing, GST rate, and stock threshold"
+        subtitle="Enter item identity, pricing, GST slab, and minimum stock threshold."
         maxWidthClass="max-w-2xl"
         footer={
           <>
-            <Button variant="outline" onClick={() => setModalOpen(false)}>
+            <Button variant="secondary" onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
             <Button type="submit" form="product-form" loading={saving}>
@@ -438,61 +472,76 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
           </>
         }
       >
-        <form id="product-form" onSubmit={handleSave} className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <Input
-              label="Product Name"
-              required
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="e.g. 8x8 Paper Plate (100 Pcs)"
-            />
-            <Input
-              label="Product Code"
-              required
-              value={form.sku}
-              className="font-mono uppercase"
-              onChange={(e) => setForm({ ...form, sku: e.target.value.toUpperCase() })}
-              placeholder="e.g. PP-8X8-100"
-            />
-            <Select
-              label="Category"
-              value={form.categoryId}
-              onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
-            >
-              <option value="">Uncategorized</option>
-              {categories
-                .filter((c) => c.isActive || String(c.id) === form.categoryId)
-                .map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-            </Select>
-            <div className="grid grid-cols-2 gap-2">
-              <Select
-                label="Unit"
+        <form id="product-form" onSubmit={handleSave} className="space-y-5">
+          {/* Group 1: Item Identity */}
+          <div className="space-y-3">
+            <p className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+              Item Details
+            </p>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <Input
+                label="Product Name"
                 required
-                value={form.unitChoice}
-                onChange={(e) => setForm({ ...form, unitChoice: e.target.value })}
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                placeholder="e.g. 8x8 Paper Plate (100 Pcs)"
+              />
+              <Input
+                label="Product Code"
+                required
+                value={form.sku}
+                className="font-mono uppercase"
+                onChange={(e) => setForm({ ...form, sku: e.target.value.toUpperCase() })}
+                placeholder="e.g. PP-8X8-100"
+              />
+              <Select
+                label="Category"
+                value={form.categoryId}
+                onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
               >
-                {PRODUCT_UNITS.map((u) => (
-                  <option key={u} value={u}>
-                    {u}
-                  </option>
-                ))}
-                <option value="CUSTOM">Custom Unit...</option>
+                <option value="">Uncategorized</option>
+                {categories
+                  .filter((c) => c.isActive || String(c.id) === form.categoryId)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
               </Select>
-              {form.unitChoice === 'CUSTOM' ? (
-                <Input
-                  label="Custom Unit"
+              <div className="grid grid-cols-2 gap-3">
+                <Select
+                  label="Unit"
                   required
-                  value={form.customUnit}
-                  className="uppercase"
-                  onChange={(e) => setForm({ ...form, customUnit: e.target.value.toUpperCase() })}
-                  placeholder="e.g. CASE"
-                />
-              ) : (
+                  value={form.unitChoice}
+                  onChange={(e) => setForm({ ...form, unitChoice: e.target.value })}
+                >
+                  {PRODUCT_UNITS.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                  <option value="CUSTOM">Custom Unit...</option>
+                </Select>
+                {form.unitChoice === 'CUSTOM' ? (
+                  <Input
+                    label="Custom Unit"
+                    required
+                    value={form.customUnit}
+                    className="uppercase"
+                    onChange={(e) => setForm({ ...form, customUnit: e.target.value.toUpperCase() })}
+                    placeholder="e.g. CASE"
+                  />
+                ) : (
+                  <Input
+                    label="HSN Code (Optional)"
+                    value={form.hsnCode}
+                    className="font-mono"
+                    onChange={(e) => setForm({ ...form, hsnCode: e.target.value })}
+                    placeholder="e.g. 4823"
+                  />
+                )}
+              </div>
+              {form.unitChoice === 'CUSTOM' && (
                 <Input
                   label="HSN Code (Optional)"
                   value={form.hsnCode}
@@ -502,64 +551,67 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                 />
               )}
             </div>
-            {form.unitChoice === 'CUSTOM' && (
-              <Input
-                label="HSN Code (Optional)"
-                value={form.hsnCode}
-                className="font-mono"
-                onChange={(e) => setForm({ ...form, hsnCode: e.target.value })}
-                placeholder="e.g. 4823"
+          </div>
+
+          {/* Group 2: Pricing & Tax */}
+          <div className="space-y-3 border-t border-olive-border pt-4">
+            <p className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+              Pricing &amp; GST
+            </p>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <CurrencyInput
+                label="Purchase Price (₹)"
+                required
+                valuePaise={form.purchasePricePaise}
+                onChangePaise={(v) => setForm({ ...form, purchasePricePaise: v })}
               />
-            )}
+              <CurrencyInput
+                label="Selling Price (₹)"
+                required
+                valuePaise={form.sellingPricePaise}
+                onChangePaise={(v) => setForm({ ...form, sellingPricePaise: v })}
+              />
+              <Select
+                label="GST Rate"
+                value={form.gstBps}
+                onChange={(e) => setForm({ ...form, gstBps: Number(e.target.value) })}
+              >
+                {GST_RATE_SLABS.map((s) => (
+                  <option key={s.bps} value={s.bps}>
+                    {s.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <CurrencyInput
-              label="Purchase Price (₹)"
-              required
-              valuePaise={form.purchasePricePaise}
-              onChangePaise={(v) => setForm({ ...form, purchasePricePaise: v })}
-            />
-            <CurrencyInput
-              label="Selling Price (₹)"
-              required
-              valuePaise={form.sellingPricePaise}
-              onChangePaise={(v) => setForm({ ...form, sellingPricePaise: v })}
-            />
-            <Select
-              label="GST Rate"
-              value={form.gstBps}
-              onChange={(e) => setForm({ ...form, gstBps: Number(e.target.value) })}
-            >
-              {GST_RATE_SLABS.map((s) => (
-                <option key={s.bps} value={s.bps}>
-                  {s.label}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {!form.id && (
+          {/* Group 3: Stock Levels */}
+          <div className="space-y-3 border-t border-olive-border pt-4">
+            <p className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+              Inventory Thresholds
+            </p>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {!form.id && (
+                <Input
+                  label="Opening Stock"
+                  type="number"
+                  step="0.001"
+                  min="0"
+                  value={form.stockQty}
+                  onChange={(e) => setForm({ ...form, stockQty: e.target.value })}
+                  hint="Supports decimal quantities (e.g. 2.5)"
+                />
+              )}
               <Input
-                label="Opening Stock"
+                label="Minimum Stock (Alert Level)"
                 type="number"
                 step="0.001"
                 min="0"
-                value={form.stockQty}
-                onChange={(e) => setForm({ ...form, stockQty: e.target.value })}
-                hint="Supports decimal quantities (e.g. 2.5)"
+                value={form.minStockQty}
+                onChange={(e) => setForm({ ...form, minStockQty: e.target.value })}
+                hint="Low-stock alert triggers at or below this quantity"
               />
-            )}
-            <Input
-              label="Minimum Stock (Alert Level)"
-              type="number"
-              step="0.001"
-              min="0"
-              value={form.minStockQty}
-              onChange={(e) => setForm({ ...form, minStockQty: e.target.value })}
-              hint="Low-stock alert triggers at or below this quantity"
-            />
+            </div>
           </div>
         </form>
       </Modal>
@@ -569,13 +621,18 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         open={catModalOpen}
         onClose={() => setCatModalOpen(false)}
         title="Product Categories"
-        subtitle="Create, edit, or remove product categories for GARUDA PACKS"
+        subtitle="Create, edit, or remove product categories for GARUDA PACKS."
         maxWidthClass="max-w-2xl"
+        footer={
+          <Button variant="secondary" onClick={() => setCatModalOpen(false)}>
+            Close
+          </Button>
+        }
       >
         <div className="space-y-5">
           <form
             onSubmit={handleSaveCategory}
-            className="grid grid-cols-1 gap-3 rounded-[10px] border border-olive-border bg-olive-pale/50 p-4 md:grid-cols-5"
+            className="grid grid-cols-1 gap-3 rounded-[12px] border border-olive-border bg-olive-pale/60 p-4 md:grid-cols-5"
           >
             <div className="md:col-span-2">
               <Input
@@ -594,13 +651,13 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                 placeholder="Short note..."
               />
             </div>
-            <div className="flex items-end gap-1.5">
+            <div className="flex items-end gap-2">
               <Button type="submit" loading={catSaving} className="w-full">
                 {catEditId ? 'Update' : 'Add'}
               </Button>
               {catEditId && (
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   onClick={() => {
                     setCatEditId(null);
                     setCatName('');
@@ -613,31 +670,33 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             </div>
           </form>
 
-          <div className="max-h-72 overflow-y-auto rounded-[10px] border border-olive-border">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-olive-border bg-olive-pale/70 font-semibold uppercase text-olive-muted">
+          <div className="max-h-72 overflow-y-auto rounded-[12px] border border-olive-border">
+            <table className="ui-table text-[13px]">
+              <thead>
                 <tr>
-                  <th className="px-4 py-2.5">Category</th>
-                  <th className="px-4 py-2.5 text-right">Products</th>
-                  <th className="px-4 py-2.5 text-right">Actions</th>
+                  <th>Category</th>
+                  <th className="text-right">Products</th>
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-olive-border/60">
+              <tbody>
                 {categories.map((cat) => (
-                  <tr key={cat.id} className="hover:bg-olive-pale/30">
-                    <td className="px-4 py-2.5">
+                  <tr key={cat.id}>
+                    <td>
                       <p className="font-semibold text-olive-dark">{cat.name}</p>
-                      {cat.description && <p className="text-olive-muted">{cat.description}</p>}
+                      {cat.description && (
+                        <p className="text-[12px] text-olive-muted">{cat.description}</p>
+                      )}
                     </td>
-                    <td className="px-4 py-2.5 text-right tabular-nums text-olive-muted">
+                    <td className="text-right tabular-nums text-olive-muted">
                       {cat.productCount ?? 0}
                     </td>
-                    <td className="px-4 py-2.5 text-right">
+                    <td className="text-right">
                       <div className="inline-flex gap-1">
                         <Button
                           variant="ghost"
                           size="sm"
-                          icon={<Edit2 className="h-3.5 w-3.5" />}
+                          icon={<Edit2 strokeWidth={1.75} className="h-[18px] w-[18px]" />}
                           onClick={() => {
                             setCatEditId(cat.id);
                             setCatName(cat.name);
@@ -649,7 +708,12 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                         <Button
                           variant="ghost"
                           size="sm"
-                          icon={<Trash2 className="h-3.5 w-3.5 text-olive-error" />}
+                          icon={
+                            <Trash2
+                              strokeWidth={1.75}
+                              className="h-[18px] w-[18px] text-olive-danger"
+                            />
+                          }
                           onClick={() => setCatDeleteTarget(cat)}
                         >
                           Delete

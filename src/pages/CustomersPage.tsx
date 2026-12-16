@@ -5,16 +5,19 @@ import { hasPermission } from '@shared/constants/permissions';
 import { AuthUserDTO, CustomerDTO, PaymentDTO, SalesInvoiceDTO } from '@shared/types/api';
 import { formatINR, paiseToDecimalString, rupeesToPaise } from '@shared/utils/currency';
 import { SearchInput } from '../components/common/SearchInput';
-import { Badge } from '../components/ui/Badge';
+import { StatusBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmptyState } from '../components/ui/EmptyState';
+import { ErrorState } from '../components/ui/ErrorState';
 import { Input } from '../components/ui/Input';
+import { LoadingState } from '../components/ui/LoadingState';
 import { Modal } from '../components/ui/Modal';
+import { PageHeader } from '../components/ui/PageHeader';
 import { Select } from '../components/ui/Select';
 import { useToast } from '../hooks/useToast';
-import { unwrapApi } from '../lib/api';
+import { formatDateDDMMYYYY, unwrapApi } from '../lib/api';
 
 interface CustomerFormState {
   id?: number;
@@ -54,6 +57,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
   const toast = useToast();
   const [customers, setCustomers] = useState<CustomerDTO[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<CustomerFormState>(EMPTY_FORM);
@@ -64,14 +68,18 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
   const [ledgerCustomer, setLedgerCustomer] = useState<CustomerDTO | null>(null);
   const [ledgerInvoices, setLedgerInvoices] = useState<SalesInvoiceDTO[]>([]);
   const [ledgerPayments, setLedgerPayments] = useState<PaymentDTO[]>([]);
+  const [ledgerLoading, setLedgerLoading] = useState(false);
 
   const loadCustomers = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const data = await unwrapApi(window.api.customers.list(search || undefined));
       setCustomers(data);
     } catch (err) {
-      toast.error('Failed to load customers', err instanceof Error ? err.message : undefined);
+      const msg = err instanceof Error ? err.message : 'Unable to load customers';
+      setLoadError(msg);
+      toast.error('Failed to load customers', msg);
     } finally {
       setLoading(false);
     }
@@ -111,6 +119,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
 
   const openLedger = async (c: CustomerDTO) => {
     setLedgerCustomer(c);
+    setLedgerLoading(true);
     try {
       const [invs, pays] = await Promise.all([
         unwrapApi(window.api.invoices.list({ customerId: c.id })),
@@ -120,6 +129,8 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
       setLedgerPayments(pays);
     } catch (err) {
       toast.error('Failed to load customer history', err instanceof Error ? err.message : undefined);
+    } finally {
+      setLedgerLoading(false);
     }
   };
 
@@ -175,18 +186,19 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-olive-dark">Customers</h2>
-          <p className="text-xs text-olive-muted">
-            Manage wholesale buyers, contact numbers, GST details, and pending customer balances.
-          </p>
-        </div>
-        <Button icon={<Plus className="h-4 w-4" />} onClick={openCreate}>
-          Add Customer
-        </Button>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Customers"
+        subtitle="Manage wholesale buyers, contact numbers, GST details, and outstanding customer balances."
+        actions={
+          <Button
+            icon={<Plus strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+            onClick={openCreate}
+          >
+            Add Customer
+          </Button>
+        }
+      />
 
       <Card>
         <div className="border-b border-olive-border p-4">
@@ -199,73 +211,91 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
         </div>
 
         {loading ? (
-          <div className="py-12 text-center text-sm text-olive-muted">Loading customers...</div>
+          <LoadingState label="Loading customers..." />
+        ) : loadError ? (
+          <div className="p-4">
+            <ErrorState message={loadError} onRetry={() => void loadCustomers()} />
+          </div>
         ) : customers.length === 0 ? (
           <EmptyState
-            icon={<Users className="h-6 w-6" />}
+            icon={<Users strokeWidth={1.75} className="h-[18px] w-[18px]" />}
             title="No customers found"
-            description="Add your wholesale customers to quickly select them while creating bills."
+            description="Add your wholesale customers to select them quickly while creating bills."
             action={<Button onClick={openCreate}>Add Customer</Button>}
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-olive-border bg-olive-pale/70 text-xs font-semibold uppercase tracking-wide text-olive-muted">
+            <table className="ui-table text-[13px]">
+              <thead>
                 <tr>
-                  <th className="px-4 py-3">Customer Name</th>
-                  <th className="px-4 py-3">Mobile</th>
-                  <th className="px-4 py-3">Address &amp; State</th>
-                  <th className="px-4 py-3">GSTIN</th>
-                  <th className="px-4 py-3 text-right">Outstanding</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th>Customer Name</th>
+                  <th>Mobile</th>
+                  <th>Address &amp; State</th>
+                  <th>GSTIN</th>
+                  <th className="text-right">Outstanding</th>
+                  <th>Status</th>
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-olive-border/60">
+              <tbody>
                 {customers.map((c) => (
-                  <tr key={c.id} className="hover:bg-olive-pale/40">
-                    <td className="px-4 py-3 font-medium text-olive-ink">{c.name}</td>
-                    <td className="px-4 py-3 text-xs text-olive-muted">{c.phone || '—'}</td>
-                    <td className="px-4 py-3 text-xs text-olive-muted">
-                      <p className="max-w-xs truncate">{c.address || '—'}</p>
+                  <tr key={c.id}>
+                    <td>
+                      <span
+                        className="block max-w-[200px] truncate font-semibold text-olive-ink"
+                        title={c.name}
+                      >
+                        {c.name}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap tabular-nums text-olive-muted">
+                      {c.phone || '—'}
+                    </td>
+                    <td>
+                      <p
+                        className="max-w-[220px] truncate text-[13px] text-olive-muted"
+                        title={c.address || undefined}
+                      >
+                        {c.address || '—'}
+                      </p>
                       {c.stateName && (
-                        <p className="text-[11px]">
+                        <p className="text-[11px] text-olive-muted">
                           {c.stateCode} — {c.stateName}
                         </p>
                       )}
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-olive-muted">
+                    <td className="whitespace-nowrap font-mono text-[12px] text-olive-muted">
                       {c.gstin || '—'}
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold tabular-nums">
+                    <td className="whitespace-nowrap text-right font-bold tabular-nums">
                       <span
-                        className={
+                        className={`text-[14px] ${
                           c.outstandingPaise > 0 ? 'text-olive-warning' : 'text-olive-success'
-                        }
+                        }`}
                       >
                         {formatINR(c.outstandingPaise)}
                       </span>
                     </td>
-                    <td className="px-4 py-3">
-                      <Badge tone={c.isActive ? 'green' : 'slate'}>
-                        {c.isActive ? 'Active' : 'Inactive'}
-                      </Badge>
+                    <td>
+                      <StatusBadge status={c.isActive ? 'ACTIVE' : 'INACTIVE'} />
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-1">
+                    <td className="whitespace-nowrap text-right">
+                      <div className="inline-flex items-center justify-end gap-1">
                         <Button
                           variant="ghost"
                           size="sm"
-                          icon={<Eye className="h-3.5 w-3.5" />}
-                          onClick={() => openLedger(c)}
+                          icon={<Eye strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                          onClick={() => void openLedger(c)}
+                          title={`View ${c.name} ledger`}
                         >
-                          History
+                          Ledger
                         </Button>
                         <Button
                           variant="ghost"
                           size="sm"
-                          icon={<Edit2 className="h-3.5 w-3.5" />}
+                          icon={<Edit2 strokeWidth={1.75} className="h-[18px] w-[18px]" />}
                           onClick={() => openEdit(c)}
+                          title={`Edit ${c.name}`}
                         >
                           Edit
                         </Button>
@@ -274,16 +304,23 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                             <Button
                               variant="ghost"
                               size="sm"
-                              icon={<Power className="h-3.5 w-3.5" />}
+                              icon={<Power strokeWidth={1.75} className="h-[18px] w-[18px]" />}
                               onClick={() => setToggleTarget(c)}
-                              title={c.isActive ? 'Deactivate' : 'Activate'}
+                              title={c.isActive ? 'Deactivate Customer' : 'Activate Customer'}
+                              aria-label={c.isActive ? 'Deactivate Customer' : 'Activate Customer'}
                             />
                             <Button
                               variant="ghost"
                               size="sm"
-                              icon={<Trash2 className="h-3.5 w-3.5 text-olive-error" />}
+                              icon={
+                                <Trash2
+                                  strokeWidth={1.75}
+                                  className="h-[18px] w-[18px] text-olive-danger"
+                                />
+                              }
                               onClick={() => setDeleteTarget(c)}
                               title="Delete Customer"
+                              aria-label="Delete Customer"
                             />
                           </>
                         )}
@@ -302,10 +339,11 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={form.id ? 'Edit Customer' : 'Add Customer'}
+        subtitle="Customer contact, billing address, GSTIN, and opening balance."
         maxWidthClass="max-w-xl"
         footer={
           <>
-            <Button variant="outline" onClick={() => setModalOpen(false)}>
+            <Button variant="secondary" onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
             <Button type="submit" form="customer-form" loading={saving}>
@@ -392,102 +430,160 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
         </form>
       </Modal>
 
-      {/* Customer Transaction History Modal */}
+      {/* Customer Ledger Modal */}
       <Modal
         open={!!ledgerCustomer}
         onClose={() => setLedgerCustomer(null)}
-        title={`Customer History — ${ledgerCustomer?.name ?? ''}`}
-        subtitle={`Outstanding Balance: ${formatINR(ledgerCustomer?.outstandingPaise ?? 0)}`}
+        title={`Customer Ledger — ${ledgerCustomer?.name ?? ''}`}
+        subtitle={
+          ledgerCustomer
+            ? `${ledgerCustomer.phone || 'No mobile'} • GSTIN: ${ledgerCustomer.gstin || 'Unregistered'}`
+            : undefined
+        }
         maxWidthClass="max-w-4xl"
+        footer={
+          <Button variant="secondary" onClick={() => setLedgerCustomer(null)}>
+            Close
+          </Button>
+        }
       >
         {ledgerCustomer && (
           <div className="space-y-5">
-            <div className="grid grid-cols-3 gap-4 rounded-[10px] border border-olive-border bg-olive-pale/60 p-4 text-xs">
-              <div>
-                <p className="text-olive-muted">Total Sales</p>
-                <p className="mt-1 text-base font-bold tabular-nums text-olive-dark">
+            {/* Ledger Top Summary Cards */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-[12px] border border-olive-border bg-olive-pale/60 p-4">
+                <p className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+                  Total Sales
+                </p>
+                <p className="mt-2 text-[22px] font-bold leading-none tabular-nums text-olive-dark">
                   {formatINR(ledgerCustomer.totalSalesPaise)}
                 </p>
               </div>
-              <div>
-                <p className="text-olive-muted">Total Paid</p>
-                <p className="mt-1 text-base font-bold tabular-nums text-olive-success">
+              <div className="rounded-[12px] border border-olive-border bg-[#E9F2E6]/70 p-4">
+                <p className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+                  Total Paid
+                </p>
+                <p className="mt-2 text-[22px] font-bold leading-none tabular-nums text-olive-success">
                   {formatINR(ledgerCustomer.totalPaidPaise)}
                 </p>
               </div>
-              <div>
-                <p className="text-olive-muted">Outstanding Balance</p>
-                <p className="mt-1 text-base font-bold tabular-nums text-olive-warning">
+              <div
+                className={`rounded-[12px] border p-4 ${
+                  ledgerCustomer.outstandingPaise > 0
+                    ? 'border-[#EED9A4] bg-olive-warningBg'
+                    : 'border-olive-border bg-white'
+                }`}
+              >
+                <p className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+                  Outstanding Balance
+                </p>
+                <p
+                  className={`mt-2 text-[22px] font-bold leading-none tabular-nums ${
+                    ledgerCustomer.outstandingPaise > 0 ? 'text-olive-warning' : 'text-olive-success'
+                  }`}
+                >
                   {formatINR(ledgerCustomer.outstandingPaise)}
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="rounded-[10px] border border-olive-border">
-                <div className="border-b border-olive-border bg-olive-pale/60 px-4 py-2.5 text-xs font-semibold text-olive-dark">
-                  Invoices ({ledgerInvoices.length})
+            {ledgerLoading ? (
+              <LoadingState label="Loading customer ledger..." />
+            ) : (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className="overflow-hidden rounded-[12px] border border-olive-border bg-white">
+                  <div className="border-b border-olive-border bg-olive-pale/60 px-4 py-2.5 text-[13px] font-semibold text-olive-ink">
+                    Invoices ({ledgerInvoices.length})
+                  </div>
+                  <div className="max-h-72 overflow-y-auto">
+                    {ledgerInvoices.length === 0 ? (
+                      <p className="p-6 text-center text-[13px] text-olive-muted">
+                        No sales invoices recorded yet.
+                      </p>
+                    ) : (
+                      <table className="ui-table text-[12px]">
+                        <thead>
+                          <tr>
+                            <th>Invoice #</th>
+                            <th>Date</th>
+                            <th className="text-right">Total</th>
+                            <th className="text-right">Balance</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {ledgerInvoices.map((inv) => (
+                            <tr key={inv.id}>
+                              <td>
+                                <p className="font-mono font-semibold text-olive-dark">
+                                  {inv.invoiceNumber}
+                                </p>
+                                <StatusBadge status={inv.status} className="mt-0.5" />
+                              </td>
+                              <td className="whitespace-nowrap tabular-nums text-olive-muted">
+                                {formatDateDDMMYYYY(inv.invoiceDate)}
+                              </td>
+                              <td className="whitespace-nowrap text-right font-semibold tabular-nums">
+                                {formatINR(inv.grandTotalPaise)}
+                              </td>
+                              <td className="whitespace-nowrap text-right font-semibold tabular-nums text-olive-warning">
+                                {formatINR(inv.balancePaise)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
                 </div>
-                <div className="max-h-64 divide-y divide-olive-border/60 overflow-y-auto text-xs">
-                  {ledgerInvoices.length === 0 ? (
-                    <p className="p-4 text-center text-olive-muted">No invoices yet</p>
-                  ) : (
-                    ledgerInvoices.map((inv) => (
-                      <div key={inv.id} className="flex items-center justify-between px-4 py-2.5">
-                        <div>
-                          <p className="font-mono font-semibold text-olive-dark">
-                            {inv.invoiceNumber}
-                          </p>
-                          <p className="text-olive-muted">
-                            {inv.invoiceDate.slice(0, 10)} • {inv.status}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <p className="font-semibold tabular-nums">
-                            {formatINR(inv.grandTotalPaise)}
-                          </p>
-                          <p className="text-olive-warning tabular-nums">
-                            Bal: {formatINR(inv.balancePaise)}
-                          </p>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
 
-              <div className="rounded-[10px] border border-olive-border">
-                <div className="border-b border-olive-border bg-olive-pale/60 px-4 py-2.5 text-xs font-semibold text-olive-dark">
-                  Payments Received ({ledgerPayments.length})
-                </div>
-                <div className="max-h-64 divide-y divide-olive-border/60 overflow-y-auto text-xs">
-                  {ledgerPayments.length === 0 ? (
-                    <p className="p-4 text-center text-olive-muted">No payments yet</p>
-                  ) : (
-                    ledgerPayments.map((pay) => (
-                      <div key={pay.id} className="flex items-center justify-between px-4 py-2.5">
-                        <div>
-                          <p className="font-mono font-semibold text-olive-dark">
-                            {pay.receiptNumber}
-                          </p>
-                          <p className="text-olive-muted">
-                            {pay.paymentDate.slice(0, 10)} • {pay.paymentMode}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <p className="font-semibold tabular-nums text-olive-success">
-                            {formatINR(pay.amountPaise)}
-                          </p>
-                          <Badge tone={pay.status === 'ACTIVE' ? 'green' : 'red'}>
-                            {pay.status}
-                          </Badge>
-                        </div>
-                      </div>
-                    ))
-                  )}
+                <div className="overflow-hidden rounded-[12px] border border-olive-border bg-white">
+                  <div className="border-b border-olive-border bg-olive-pale/60 px-4 py-2.5 text-[13px] font-semibold text-olive-ink">
+                    Payments Received ({ledgerPayments.length})
+                  </div>
+                  <div className="max-h-72 overflow-y-auto">
+                    {ledgerPayments.length === 0 ? (
+                      <p className="p-6 text-center text-[13px] text-olive-muted">
+                        No payments recorded yet.
+                      </p>
+                    ) : (
+                      <table className="ui-table text-[12px]">
+                        <thead>
+                          <tr>
+                            <th>Receipt #</th>
+                            <th>Date</th>
+                            <th className="text-right">Amount</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {ledgerPayments.map((pay) => (
+                            <tr key={pay.id}>
+                              <td>
+                                <p className="font-mono font-semibold text-olive-dark">
+                                  {pay.receiptNumber}
+                                </p>
+                                <p className="text-[11px] text-olive-muted">{pay.paymentMode}</p>
+                              </td>
+                              <td className="whitespace-nowrap tabular-nums text-olive-muted">
+                                {formatDateDDMMYYYY(pay.paymentDate)}
+                              </td>
+                              <td className="whitespace-nowrap text-right font-semibold tabular-nums text-olive-success">
+                                {formatINR(pay.amountPaise)}
+                              </td>
+                              <td>
+                                <StatusBadge
+                                  status={pay.status === 'ACTIVE' ? 'ACTIVE' : 'CANCELLED'}
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
           </div>
         )}
       </Modal>
