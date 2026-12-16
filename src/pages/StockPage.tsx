@@ -361,14 +361,14 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
               <table className="ui-table text-[13px]">
                 <thead>
                   <tr>
-                    <th>Date &amp; Time</th>
-                    <th>Product</th>
-                    <th>Direction &amp; Type</th>
-                    <th>Reference</th>
-                    <th className="text-right">Before</th>
-                    <th className="text-right">Change</th>
-                    <th className="text-right">After</th>
-                    <th>Reason</th>
+                    <th className="!px-2.5">Date &amp; Time</th>
+                    <th className="!px-2">Product</th>
+                    <th className="!px-2">Direction &amp; Type</th>
+                    <th className="!px-2">Reference</th>
+                    <th className="!px-2 text-right">Before</th>
+                    <th className="!px-2 text-right">Change</th>
+                    <th className="!px-2 text-right">After</th>
+                    <th className="!px-2.5">Reason</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -376,19 +376,19 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
                     const isIn = m.qtyChangeMilli >= 0;
                     return (
                       <tr key={m.id}>
-                        <td className="whitespace-nowrap text-[12px] tabular-nums text-olive-muted">
+                        <td className="whitespace-nowrap !px-2.5 text-[12px] tabular-nums text-olive-muted">
                           {formatDateDDMMYYYY(m.createdAt)} {m.createdAt.slice(11, 16)}
                         </td>
-                        <td>
+                        <td className="!px-2">
                           <span
-                            className="block max-w-[200px] truncate font-medium text-olive-ink"
+                            className="block max-w-[165px] truncate font-medium text-olive-ink"
                             title={m.productName}
                           >
                             {m.productName}
                           </span>
                           <span className="font-mono text-[11px] text-olive-muted">{m.sku}</span>
                         </td>
-                        <td className="whitespace-nowrap">
+                        <td className="whitespace-nowrap !px-2">
                           <div className="inline-flex items-center gap-1.5">
                             <Badge tone={isIn ? 'green' : 'red'}>
                               {isIn ? (
@@ -403,25 +403,25 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
                             </span>
                           </div>
                         </td>
-                        <td className="whitespace-nowrap font-mono text-[12px] text-olive-muted">
+                        <td className="whitespace-nowrap !px-2 font-mono text-[12px] text-olive-muted">
                           {m.referenceNumber || 'MANUAL'}
                         </td>
-                        <td className="whitespace-nowrap text-right tabular-nums text-olive-muted">
+                        <td className="whitespace-nowrap !px-2 text-right tabular-nums text-olive-muted">
                           {formatQty(m.beforeMilli, m.unit)}
                         </td>
                         <td
-                          className={`whitespace-nowrap text-right font-bold tabular-nums ${
+                          className={`whitespace-nowrap !px-2 text-right font-bold tabular-nums ${
                             isIn ? 'text-olive-success' : 'text-olive-danger'
                           }`}
                         >
                           {isIn ? '+' : ''}
                           {formatQty(m.qtyChangeMilli, m.unit)}
                         </td>
-                        <td className="whitespace-nowrap text-right font-semibold tabular-nums text-olive-dark">
+                        <td className="whitespace-nowrap !px-2 text-right font-semibold tabular-nums text-olive-dark">
                           {formatQty(m.afterMilli, m.unit)}
                         </td>
                         <td
-                          className="max-w-[180px] truncate text-[12px] text-olive-muted"
+                          className="max-w-[130px] truncate !px-2.5 text-[12px] text-olive-muted"
                           title={m.reason || undefined}
                         >
                           {m.reason || '—'}

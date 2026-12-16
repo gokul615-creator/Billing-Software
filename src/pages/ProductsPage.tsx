@@ -348,15 +348,15 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             <table className="ui-table text-[13px]">
               <thead>
                 <tr>
-                  <th>Product Name</th>
-                  <th>Code</th>
-                  <th>Category</th>
-                  <th>Unit</th>
-                  <th className="text-right">Purchase Price</th>
-                  <th className="text-right">Selling Price</th>
-                  <th className="text-right">GST</th>
-                  <th className="text-right">Stock</th>
-                  <th className="text-right">Actions</th>
+                  <th className="!px-2.5">Product Name</th>
+                  <th className="!px-2">Code</th>
+                  <th className="!px-2">Category</th>
+                  <th className="!px-2">Unit</th>
+                  <th className="!px-2 text-right">Purchase</th>
+                  <th className="!px-2 text-right">Selling</th>
+                  <th className="!px-2 text-right">GST</th>
+                  <th className="!px-2 text-right">Stock</th>
+                  <th className="!px-2.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -365,10 +365,10 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                   const isLow = p.stockMilli > 0 && p.stockMilli <= p.minStockMilli;
                   return (
                     <tr key={p.id}>
-                      <td>
-                        <div className="flex items-center gap-2">
+                      <td className="!px-2.5">
+                        <div className="flex items-center gap-1.5">
                           <span
-                            className="max-w-[230px] truncate font-medium text-olive-ink"
+                            className="max-w-[180px] truncate font-medium text-olive-ink"
                             title={p.name}
                           >
                             {p.name}
@@ -376,29 +376,29 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                           {!p.isActive && <Badge tone="slate">Inactive</Badge>}
                         </div>
                       </td>
-                      <td className="whitespace-nowrap font-mono text-[12px] text-olive-muted">
+                      <td className="whitespace-nowrap !px-2 font-mono text-[12px] text-olive-muted">
                         {p.sku}
                       </td>
                       <td
-                        className="max-w-[150px] truncate text-olive-muted"
+                        className="max-w-[120px] truncate !px-2 text-olive-muted"
                         title={p.categoryName || 'Uncategorized'}
                       >
                         {p.categoryName || 'Uncategorized'}
                       </td>
-                      <td className="whitespace-nowrap text-[12px] font-semibold text-olive-dark">
+                      <td className="whitespace-nowrap !px-2 text-[12px] font-semibold text-olive-dark">
                         {p.unit}
                       </td>
-                      <td className="whitespace-nowrap text-right tabular-nums text-olive-muted">
+                      <td className="whitespace-nowrap !px-2 text-right tabular-nums text-olive-muted">
                         {formatINR(p.purchasePricePaise)}
                       </td>
-                      <td className="whitespace-nowrap text-right font-semibold tabular-nums text-olive-dark">
+                      <td className="whitespace-nowrap !px-2 text-right font-semibold tabular-nums text-olive-dark">
                         {formatINR(p.sellingPricePaise)}
                       </td>
-                      <td className="whitespace-nowrap text-right text-[12px] tabular-nums text-olive-muted">
+                      <td className="whitespace-nowrap !px-2 text-right text-[12px] tabular-nums text-olive-muted">
                         {formatGstRate(p.gstBps)}
                       </td>
-                      <td className="whitespace-nowrap text-right">
-                        <div className="inline-flex items-center gap-2">
+                      <td className="whitespace-nowrap !px-2 text-right">
+                        <div className="inline-flex items-center gap-1.5">
                           <span className="font-semibold tabular-nums text-olive-ink">
                             {formatQty(p.stockMilli, p.unit)}
                           </span>
@@ -407,7 +407,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                           />
                         </div>
                       </td>
-                      <td className="whitespace-nowrap text-right">
+                      <td className="whitespace-nowrap !px-2.5 text-right">
                         <div className="inline-flex items-center justify-end gap-1">
                           <Button
                             variant="ghost"

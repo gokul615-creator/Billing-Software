@@ -228,32 +228,32 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
             <table className="ui-table text-[13px]">
               <thead>
                 <tr>
-                  <th>Customer Name</th>
-                  <th>Mobile</th>
-                  <th>Address &amp; State</th>
-                  <th>GSTIN</th>
-                  <th className="text-right">Outstanding</th>
-                  <th>Status</th>
-                  <th className="text-right">Actions</th>
+                  <th className="!px-2.5">Customer Name</th>
+                  <th className="!px-2">Mobile</th>
+                  <th className="!px-2">Address &amp; State</th>
+                  <th className="!px-2">GSTIN</th>
+                  <th className="!px-2 text-right">Outstanding</th>
+                  <th className="!px-2">Status</th>
+                  <th className="!px-2.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {customers.map((c) => (
                   <tr key={c.id}>
-                    <td>
+                    <td className="!px-2.5">
                       <span
-                        className="block max-w-[200px] truncate font-semibold text-olive-ink"
+                        className="block max-w-[165px] truncate font-semibold text-olive-ink"
                         title={c.name}
                       >
                         {c.name}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap tabular-nums text-olive-muted">
+                    <td className="whitespace-nowrap !px-2 tabular-nums text-olive-muted">
                       {c.phone || '—'}
                     </td>
-                    <td>
+                    <td className="!px-2">
                       <p
-                        className="max-w-[220px] truncate text-[13px] text-olive-muted"
+                        className="max-w-[175px] truncate text-[13px] text-olive-muted"
                         title={c.address || undefined}
                       >
                         {c.address || '—'}
@@ -264,10 +264,10 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                         </p>
                       )}
                     </td>
-                    <td className="whitespace-nowrap font-mono text-[12px] text-olive-muted">
+                    <td className="whitespace-nowrap !px-2 font-mono text-[12px] text-olive-muted">
                       {c.gstin || '—'}
                     </td>
-                    <td className="whitespace-nowrap text-right font-bold tabular-nums">
+                    <td className="whitespace-nowrap !px-2 text-right font-bold tabular-nums">
                       <span
                         className={`text-[14px] ${
                           c.outstandingPaise > 0 ? 'text-olive-warning' : 'text-olive-success'
@@ -276,10 +276,10 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                         {formatINR(c.outstandingPaise)}
                       </span>
                     </td>
-                    <td>
+                    <td className="!px-2">
                       <StatusBadge status={c.isActive ? 'ACTIVE' : 'INACTIVE'} />
                     </td>
-                    <td className="whitespace-nowrap text-right">
+                    <td className="whitespace-nowrap !px-2.5 text-right">
                       <div className="inline-flex items-center justify-end gap-1">
                         <Button
                           variant="ghost"
