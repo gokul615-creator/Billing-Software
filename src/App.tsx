@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Monitor } from 'lucide-react';
 import { hasPermission } from '@shared/constants/permissions';
 import { AuthUserDTO } from '@shared/types/api';
 import { Button } from './components/ui/Button';
@@ -18,9 +19,40 @@ import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StockPage } from './pages/StockPage';
 
+export function hasDesktopBridge(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.api?.auth);
+}
+
+export const DesktopBridgeMissingScreen: React.FC = () => (
+  <div className="flex min-h-screen items-center justify-center bg-olive-bg p-6 text-olive-ink">
+    <div className="w-full max-w-md rounded-[12px] border border-olive-border bg-white p-6">
+      <div className="mb-4 flex items-center gap-3">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-olive-light text-olive-primary">
+          <Monitor size={20} strokeWidth={2} />
+        </div>
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-olive-muted">
+            GARUDA PACKS
+          </p>
+          <h1 className="text-base font-bold text-olive-ink">Desktop Application Required</h1>
+        </div>
+      </div>
+
+      <p className="mb-5 text-sm leading-relaxed text-olive-ink">
+        Please open GARUDA PACKS from the desktop app, not a web browser.
+      </p>
+
+      <Button variant="primary" className="w-full" onClick={() => window.location.reload()}>
+        Retry
+      </Button>
+    </div>
+  </div>
+);
+
 const AppContent: React.FC = () => {
   const toast = useToast();
-  const [authLoading, setAuthLoading] = useState(true);
+  const bridgeAvailable = hasDesktopBridge();
+  const [authLoading, setAuthLoading] = useState(bridgeAvailable);
   const [needsInitialAdminSetup, setNeedsInitialAdminSetup] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUserDTO | null>(null);
 
@@ -36,6 +68,7 @@ const AppContent: React.FC = () => {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const loadSettingsSummary = useCallback(async () => {
+    if (!window.api?.settings) return;
     try {
       const s = await unwrapApi(window.api.settings.get());
       setBusinessName(s.businessName);
@@ -47,6 +80,10 @@ const AppContent: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (!bridgeAvailable) {
+      setAuthLoading(false);
+      return;
+    }
     let active = true;
     unwrapApi(window.api.auth.getStatus())
       .then(async (status) => {
@@ -68,7 +105,7 @@ const AppContent: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [loadSettingsSummary]);
+  }, [bridgeAvailable, loadSettingsSummary]);
 
   const handleAuthenticated = async (user: AuthUserDTO) => {
     setCurrentUser(user);
@@ -141,6 +178,10 @@ const AppContent: React.FC = () => {
     window.addEventListener('keydown', onGlobalKeyDown);
     return () => window.removeEventListener('keydown', onGlobalKeyDown);
   }, [currentUser, handleNavigate]);
+
+  if (!bridgeAvailable) {
+    return <DesktopBridgeMissingScreen />;
+  }
 
   if (authLoading) {
     return (

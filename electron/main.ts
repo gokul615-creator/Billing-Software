@@ -19,6 +19,15 @@ import {
 
 let mainWindow: BrowserWindow | null = null;
 
+function resolvePreloadPath(): string {
+  const candidates = [
+    path.resolve(__dirname, 'preload.js'),
+    path.join(app.getAppPath(), 'dist-electron', 'electron', 'preload.js'),
+  ];
+  const found = candidates.find((candidate) => fs.existsSync(candidate));
+  return found ?? candidates[0];
+}
+
 function resolveAppIconPath(): string | undefined {
   const candidates = app.isPackaged
     ? [
@@ -104,7 +113,10 @@ function configureSecurityHeaders(): void {
 }
 
 async function createWindow(userDataDir: string): Promise<void> {
-  const preloadPath = path.join(__dirname, 'preload.js');
+  const preloadPath = resolvePreloadPath();
+  if (!fs.existsSync(preloadPath)) {
+    throw new Error(`Preload bridge script not found at: ${preloadPath}`);
+  }
   const iconPath = resolveAppIconPath();
   const displays = screen.getAllDisplays().map((d) => d.workArea);
   const initialBounds = loadWindowState(userDataDir, displays);
@@ -186,6 +198,25 @@ async function createWindow(userDataDir: string): Promise<void> {
     }
   };
 
+  mainWindow.webContents.on('preload-error', (_event, failedPreloadPath, error) => {
+    logger.error('Renderer preload script failed to load', {
+      preloadPath: failedPreloadPath,
+      message: error?.message,
+      stack: error?.stack,
+    });
+    showLoadErrorScreen(
+      'GARUDA PACKS desktop bridge failed to start',
+      'A required security preload script could not initialize. Please reopen GARUDA PACKS or check the application logs.',
+      `${error?.message || 'Preload error'} (${failedPreloadPath})`,
+    );
+  });
+
+  mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (level >= 2) {
+      logger.warn('Renderer console warning/error', { level, message, line, sourceId });
+    }
+  });
+
   mainWindow.webContents.on(
     'did-fail-load',
     (_event, errorCode, errorDescription, validatedURL) => {
@@ -210,9 +241,12 @@ async function createWindow(userDataDir: string): Promise<void> {
 
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
-    const allowedDevOrigin = !app.isPackaged && targetUrl.startsWith('http://localhost:5173');
+    const cleanTargetUrl = targetUrl.split('#')[0].split('?')[0];
+    const allowedDevOrigin = !app.isPackaged && cleanTargetUrl.startsWith('http://localhost:5173');
     const allowedFileUrl =
-      app.isPackaged && targetUrl.startsWith('file://') && targetUrl.endsWith('/dist/index.html');
+      app.isPackaged &&
+      cleanTargetUrl.startsWith('file://') &&
+      cleanTargetUrl.endsWith('/dist/index.html');
     if (!allowedDevOrigin && !allowedFileUrl) {
       event.preventDefault();
     }
