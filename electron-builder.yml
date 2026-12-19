@@ -22,8 +22,11 @@ extraResources:
     to: node_modules/.prisma
   - from: node_modules/@prisma/client
     to: node_modules/@prisma/client
+  - from: build
+    to: build
 
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch:
@@ -37,3 +40,6 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: GARUDA PACKS
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
