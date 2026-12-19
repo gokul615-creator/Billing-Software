@@ -21,7 +21,7 @@ import { LoadingState } from '../components/ui/LoadingState';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Select } from '../components/ui/Select';
 import { useToast } from '../hooks/useToast';
-import { formatDateDDMMYYYY, unwrapApi } from '../lib/api';
+import { formatDateTimeIST, unwrapApi } from '../lib/api';
 
 interface SettingsPageProps {
   onSettingsSaved?: (settings: BusinessSettingsDTO) => void;
@@ -62,6 +62,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    const onSaveShortcut = () => {
+      const formEl = document.getElementById('garuda-settings-form') as HTMLFormElement | null;
+      formEl?.requestSubmit();
+    };
+    window.addEventListener('garuda:save-shortcut', onSaveShortcut);
+    return () => window.removeEventListener('garuda:save-shortcut', onSaveShortcut);
+  }, []);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -145,6 +154,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
               type="submit"
               form="garuda-settings-form"
               loading={saving}
+              title="Save Settings (Ctrl+S)"
               icon={<Save strokeWidth={1.75} className="h-[18px] w-[18px]" />}
             >
               Save Settings
@@ -368,7 +378,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
                 <span className="font-medium text-olive-muted">Last Backup Date</span>
                 <span className="font-semibold tabular-nums text-olive-dark">
                   {lastBackup
-                    ? `${formatDateDDMMYYYY(lastBackup.createdAt)} ${lastBackup.createdAt.slice(11, 16)}`
+                    ? formatDateTimeIST(lastBackup.createdAt)
                     : 'No backups yet'}
                 </span>
               </div>
@@ -388,7 +398,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
                       {backups.slice(0, 10).map((b) => (
                         <tr key={b.id}>
                           <td className="whitespace-nowrap text-[12px] tabular-nums text-olive-muted">
-                            {formatDateDDMMYYYY(b.createdAt)} {b.createdAt.slice(11, 16)}
+                            {formatDateTimeIST(b.createdAt)}
                           </td>
                           <td className="font-mono text-[12px] text-olive-dark">{b.fileName}</td>
                           <td>

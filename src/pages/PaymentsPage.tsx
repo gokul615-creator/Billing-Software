@@ -24,6 +24,7 @@ import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Select } from '../components/ui/Select';
+import { SortableHeader, SortDirection } from '../components/ui/SortableHeader';
 import { useToast } from '../hooks/useToast';
 import { formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
 
@@ -41,6 +42,8 @@ export const PaymentsPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUs
   const [receivablesSearch, setReceivablesSearch] = useState('');
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState('');
+  const [recSortBy, setRecSortBy] = useState<'name' | 'outstandingPaise'>('outstandingPaise');
+  const [recSortDir, setRecSortDir] = useState<SortDirection>('desc');
 
   // Payment Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -280,12 +283,26 @@ export const PaymentsPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUs
           ) : customersWithBalance.length === 0 ? (
             <EmptyState
               icon={<CreditCard strokeWidth={1.75} className="h-[18px] w-[18px]" />}
-              title="No pending customer receivables"
-              description="Customers with sales history or pending invoice dues appear here."
+              title={
+                receivablesSearch.trim()
+                  ? 'No matching customer accounts'
+                  : 'No pending customer receivables'
+              }
+              description={
+                receivablesSearch.trim()
+                  ? 'Clear your search filter to view all customer accounts.'
+                  : 'Customers with sales history or pending invoice dues appear here.'
+              }
               action={
-                <Button icon={<Plus strokeWidth={1.75} className="h-[18px] w-[18px]" />} onClick={() => openModal()}>
-                  Receive Payment
-                </Button>
+                receivablesSearch.trim() ? (
+                  <Button variant="secondary" onClick={() => setReceivablesSearch('')}>
+                    Clear Search
+                  </Button>
+                ) : (
+                  <Button icon={<Plus strokeWidth={1.75} className="h-[18px] w-[18px]" />} onClick={() => openModal()}>
+                    Receive Payment
+                  </Button>
+                )
               }
             />
           ) : (
@@ -293,16 +310,50 @@ export const PaymentsPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUs
               <table className="ui-table text-[13px]">
                 <thead>
                   <tr>
-                    <th>Customer Name</th>
+                    <SortableHeader
+                      label="Customer Name"
+                      active={recSortBy === 'name'}
+                      direction={recSortDir}
+                      onClick={() => {
+                        if (recSortBy === 'name')
+                          setRecSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                        else {
+                          setRecSortBy('name');
+                          setRecSortDir('asc');
+                        }
+                      }}
+                    />
                     <th>Mobile</th>
                     <th className="text-right">Total Billed</th>
                     <th className="text-right">Amount Received</th>
-                    <th className="text-right">Outstanding</th>
+                    <SortableHeader
+                      label="Outstanding"
+                      align="right"
+                      active={recSortBy === 'outstandingPaise'}
+                      direction={recSortDir}
+                      onClick={() => {
+                        if (recSortBy === 'outstandingPaise')
+                          setRecSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                        else {
+                          setRecSortBy('outstandingPaise');
+                          setRecSortDir('desc');
+                        }
+                      }}
+                      className="text-right"
+                    />
                     <th className="text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {customersWithBalance.map((c) => (
+                  {[...customersWithBalance]
+                    .sort((a, b) => {
+                      const cmp =
+                        recSortBy === 'name'
+                          ? a.name.localeCompare(b.name)
+                          : a.outstandingPaise - b.outstandingPaise;
+                      return recSortDir === 'asc' ? cmp : -cmp;
+                    })
+                    .map((c) => (
                     <tr key={c.id}>
                       <td>
                         <span
@@ -479,6 +530,7 @@ export const PaymentsPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUs
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
+        hasUnsavedChanges={Boolean(amountPaise > 0 || referenceNo.trim() || notes.trim())}
         title="Receive Customer Payment"
         subtitle="Enter payment details and allocate against unpaid customer invoices."
         maxWidthClass="max-w-3xl"

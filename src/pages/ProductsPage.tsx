@@ -36,6 +36,7 @@ import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Select } from '../components/ui/Select';
+import { SortableHeader, SortDirection } from '../components/ui/SortableHeader';
 import { useToast } from '../hooks/useToast';
 import { unwrapApi } from '../lib/api';
 
@@ -113,7 +114,10 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
+  const [initialFormSnapshot, setInitialFormSnapshot] = useState<ProductFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [sortBy, setSortBy] = useState<'name' | 'sku' | 'retail' | 'wholesale' | 'stockMilli'>('name');
+  const [sortDir, setSortDir] = useState<SortDirection>('asc');
 
   const [toggleTarget, setToggleTarget] = useState<ProductDTO | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProductDTO | null>(null);
@@ -159,6 +163,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   const openCreate = useCallback(() => {
     setForm(EMPTY_FORM);
+    setInitialFormSnapshot(EMPTY_FORM);
     setModalOpen(true);
   }, []);
 
@@ -171,7 +176,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   const openEdit = (p: ProductDTO) => {
     const isStandard = (PRODUCT_UNITS as readonly string[]).includes(p.unit);
-    setForm({
+    const loaded: ProductFormState = {
       id: p.id,
       name: p.name,
       sku: p.sku,
@@ -189,7 +194,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       stockQty: String(milliToQty(p.stockMilli)),
       minStockQty: String(milliToQty(p.minStockMilli)),
       isActive: p.isActive,
-    });
+    };
+    setForm(loaded);
+    setInitialFormSnapshot(loaded);
     setModalOpen(true);
   };
 
@@ -504,12 +511,39 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             <ErrorState message={loadError} onRetry={() => void loadData()} />
           </div>
         ) : products.length === 0 ? (
-          <EmptyState
-            icon={<Package strokeWidth={1.75} className="h-[18px] w-[18px]" />}
-            title="No products found"
-            description="Add your disposable, packaging, or baking supply products to start billing."
-            action={<Button onClick={openCreate}>Add First Product</Button>}
-          />
+          (() => {
+            const hasFilters = Boolean(
+              search || categoryFilter || priceMissingFilter || lowStockOnly,
+            );
+            return (
+              <EmptyState
+                icon={<Package strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                title={hasFilters ? 'No matching products' : 'No products found'}
+                description={
+                  hasFilters
+                    ? 'Clear your search or filters to see all items in your catalog.'
+                    : 'Add your disposable, packaging, or baking supply products to start billing.'
+                }
+                action={
+                  hasFilters ? (
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setSearch('');
+                        setCategoryFilter('');
+                        setPriceMissingFilter('');
+                        setLowStockOnly(false);
+                      }}
+                    >
+                      Clear Filters
+                    </Button>
+                  ) : (
+                    <Button onClick={openCreate}>Add First Product</Button>
+                  )
+                }
+              />
+            );
+          })()
         ) : (
           <div className="overflow-x-auto">
             <table className="ui-table text-[13px]">
@@ -530,20 +564,97 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                       />
                     </th>
                   )}
-                  <th className="!px-2">Product Name</th>
-                  <th className="!px-1.5">Code</th>
+                  <SortableHeader
+                    label="Product Name"
+                    active={sortBy === 'name'}
+                    direction={sortDir}
+                    onClick={() => {
+                      if (sortBy === 'name') setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                      else {
+                        setSortBy('name');
+                        setSortDir('asc');
+                      }
+                    }}
+                    className="!px-2"
+                  />
+                  <SortableHeader
+                    label="Code"
+                    active={sortBy === 'sku'}
+                    direction={sortDir}
+                    onClick={() => {
+                      if (sortBy === 'sku') setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                      else {
+                        setSortBy('sku');
+                        setSortDir('asc');
+                      }
+                    }}
+                    className="!px-1.5"
+                  />
                   <th className="!px-1.5">Category</th>
                   <th className="!px-1.5">Unit</th>
                   <th className="!px-1.5 text-right">Purchase</th>
-                  <th className="!px-1.5 text-right">Retail</th>
-                  <th className="!px-1.5 text-right">Wholesale</th>
+                  <SortableHeader
+                    label="Retail"
+                    align="right"
+                    active={sortBy === 'retail'}
+                    direction={sortDir}
+                    onClick={() => {
+                      if (sortBy === 'retail') setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                      else {
+                        setSortBy('retail');
+                        setSortDir('asc');
+                      }
+                    }}
+                    className="!px-1.5 text-right"
+                  />
+                  <SortableHeader
+                    label="Wholesale"
+                    align="right"
+                    active={sortBy === 'wholesale'}
+                    direction={sortDir}
+                    onClick={() => {
+                      if (sortBy === 'wholesale')
+                        setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                      else {
+                        setSortBy('wholesale');
+                        setSortDir('asc');
+                      }
+                    }}
+                    className="!px-1.5 text-right"
+                  />
                   <th className="!px-1.5 text-right">GST</th>
-                  <th className="!px-1.5 text-right">Stock</th>
+                  <SortableHeader
+                    label="Stock"
+                    align="right"
+                    active={sortBy === 'stockMilli'}
+                    direction={sortDir}
+                    onClick={() => {
+                      if (sortBy === 'stockMilli')
+                        setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                      else {
+                        setSortBy('stockMilli');
+                        setSortDir('desc');
+                      }
+                    }}
+                    className="!px-1.5 text-right"
+                  />
                   <th className="!px-2 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {products.map((p) => {
+                {[...products]
+                  .sort((a, b) => {
+                    let cmp = 0;
+                    if (sortBy === 'name') cmp = a.name.localeCompare(b.name);
+                    else if (sortBy === 'sku') cmp = a.sku.localeCompare(b.sku);
+                    else if (sortBy === 'retail')
+                      cmp = (a.retailPricePaise ?? -1) - (b.retailPricePaise ?? -1);
+                    else if (sortBy === 'wholesale')
+                      cmp = (a.wholesalePricePaise ?? -1) - (b.wholesalePricePaise ?? -1);
+                    else cmp = a.stockMilli - b.stockMilli;
+                    return sortDir === 'asc' ? cmp : -cmp;
+                  })
+                  .map((p) => {
                   const isOut = p.stockMilli <= 0;
                   const isLow = p.stockMilli > 0 && p.stockMilli <= p.minStockMilli;
                   const isSelected = selectedIds.includes(p.id);
@@ -684,6 +795,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
+        hasUnsavedChanges={JSON.stringify(form) !== JSON.stringify(initialFormSnapshot)}
         title={form.id ? 'Edit Product' : 'Add New Product'}
         subtitle="Enter item identity, pricing, GST slab, and minimum stock threshold."
         maxWidthClass="max-w-2xl"
@@ -904,6 +1016,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       <Modal
         open={catModalOpen}
         onClose={() => setCatModalOpen(false)}
+        hasUnsavedChanges={Boolean(catName.trim() || catDesc.trim())}
         title="Product Categories"
         subtitle="Create, edit, or remove product categories for GARUDA PACKS."
         maxWidthClass="max-w-2xl"

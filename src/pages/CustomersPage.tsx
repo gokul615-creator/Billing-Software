@@ -17,6 +17,7 @@ import { LoadingState } from '../components/ui/LoadingState';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Select } from '../components/ui/Select';
+import { SortableHeader, SortDirection } from '../components/ui/SortableHeader';
 import { useToast } from '../hooks/useToast';
 import { formatDateDDMMYYYY, unwrapApi } from '../lib/api';
 
@@ -63,6 +64,9 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [priceTypeFilter, setPriceTypeFilter] = useState<'' | PriceType>('');
+  const [sortBy, setSortBy] = useState<'name' | 'defaultPriceType' | 'outstandingPaise'>('name');
+  const [sortDir, setSortDir] = useState<SortDirection>('asc');
+  const [initialFormSnapshot, setInitialFormSnapshot] = useState<CustomerFormState>(EMPTY_FORM);
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<CustomerFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -101,6 +105,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
 
   const openCreate = useCallback(() => {
     setForm(EMPTY_FORM);
+    setInitialFormSnapshot(EMPTY_FORM);
     setModalOpen(true);
   }, []);
 
@@ -112,7 +117,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
   }, [openNewOnMount, loading, openCreate, onConsumedOpenNew]);
 
   const openEdit = (c: CustomerDTO) => {
-    setForm({
+    const loaded: CustomerFormState = {
       id: c.id,
       name: c.name,
       phone: c.phone,
@@ -123,7 +128,9 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
       stateCode: c.stateCode,
       defaultPriceType: c.defaultPriceType,
       openingBalanceStr: paiseToDecimalString(c.openingBalancePaise),
-    });
+    };
+    setForm(loaded);
+    setInitialFormSnapshot(loaded);
     setModalOpen(true);
   };
 
@@ -238,29 +245,100 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
             <ErrorState message={loadError} onRetry={() => void loadCustomers()} />
           </div>
         ) : customers.length === 0 ? (
-          <EmptyState
-            icon={<Users strokeWidth={1.75} className="h-[18px] w-[18px]" />}
-            title="No customers found"
-            description="Add your wholesale customers to select them quickly while creating bills."
-            action={<Button onClick={openCreate}>Add Customer</Button>}
-          />
+          (() => {
+            const hasFilters = Boolean(search || priceTypeFilter);
+            return (
+              <EmptyState
+                icon={<Users strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                title={hasFilters ? 'No matching customers' : 'No customers found'}
+                description={
+                  hasFilters
+                    ? 'Clear your search or price-type filter to see all customers.'
+                    : 'Add your wholesale customers to select them quickly while creating bills.'
+                }
+                action={
+                  hasFilters ? (
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setSearch('');
+                        setPriceTypeFilter('');
+                      }}
+                    >
+                      Clear Filters
+                    </Button>
+                  ) : (
+                    <Button onClick={openCreate}>Add Customer</Button>
+                  )
+                }
+              />
+            );
+          })()
         ) : (
           <div className="overflow-x-auto">
             <table className="ui-table text-[13px]">
               <thead>
                 <tr>
-                  <th className="!px-2.5">Customer Name</th>
-                  <th className="!px-2">Price List</th>
+                  <SortableHeader
+                    label="Customer Name"
+                    active={sortBy === 'name'}
+                    direction={sortDir}
+                    onClick={() => {
+                      if (sortBy === 'name') setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                      else {
+                        setSortBy('name');
+                        setSortDir('asc');
+                      }
+                    }}
+                    className="!px-2.5"
+                  />
+                  <SortableHeader
+                    label="Price List"
+                    active={sortBy === 'defaultPriceType'}
+                    direction={sortDir}
+                    onClick={() => {
+                      if (sortBy === 'defaultPriceType')
+                        setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                      else {
+                        setSortBy('defaultPriceType');
+                        setSortDir('asc');
+                      }
+                    }}
+                    className="!px-2"
+                  />
                   <th className="!px-2">Mobile</th>
                   <th className="!px-2">Address &amp; State</th>
                   <th className="!px-2">GSTIN</th>
-                  <th className="!px-2 text-right">Outstanding</th>
+                  <SortableHeader
+                    label="Outstanding"
+                    align="right"
+                    active={sortBy === 'outstandingPaise'}
+                    direction={sortDir}
+                    onClick={() => {
+                      if (sortBy === 'outstandingPaise')
+                        setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                      else {
+                        setSortBy('outstandingPaise');
+                        setSortDir('desc');
+                      }
+                    }}
+                    className="!px-2 text-right"
+                  />
                   <th className="!px-2">Status</th>
                   <th className="!px-2.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {customers.map((c) => (
+                {[...customers]
+                  .sort((a, b) => {
+                    let cmp = 0;
+                    if (sortBy === 'name') cmp = a.name.localeCompare(b.name);
+                    else if (sortBy === 'defaultPriceType')
+                      cmp = a.defaultPriceType.localeCompare(b.defaultPriceType);
+                    else cmp = a.outstandingPaise - b.outstandingPaise;
+                    return sortDir === 'asc' ? cmp : -cmp;
+                  })
+                  .map((c) => (
                   <tr key={c.id}>
                     <td className="!px-2.5">
                       <span
@@ -365,6 +443,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
+        hasUnsavedChanges={JSON.stringify(form) !== JSON.stringify(initialFormSnapshot)}
         title={form.id ? 'Edit Customer' : 'Add Customer'}
         subtitle="Customer contact, billing address, GSTIN, and opening balance."
         maxWidthClass="max-w-xl"

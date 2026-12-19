@@ -22,6 +22,7 @@ import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Select } from '../components/ui/Select';
+import { SortableHeader, SortDirection } from '../components/ui/SortableHeader';
 import { useToast } from '../hooks/useToast';
 import { formatDateDDMMYYYY, unwrapApi } from '../lib/api';
 
@@ -33,6 +34,8 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
   const [movements, setMovements] = useState<StockMovementDTO[]>([]);
   const [search, setSearch] = useState('');
   const [lowOnly, setLowOnly] = useState(false);
+  const [sortBy, setSortBy] = useState<'name' | 'stockMilli'>('name');
+  const [sortDir, setSortDir] = useState<SortDirection>('asc');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -256,19 +259,66 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
               <ErrorState message={loadError} onRetry={() => void loadData()} />
             </div>
           ) : products.length === 0 ? (
-            <EmptyState
-              icon={<Boxes strokeWidth={1.75} className="h-[18px] w-[18px]" />}
-              title="No stock items found"
-              description="Add products or clear the low-stock filter to view inventory."
-            />
+            (() => {
+              const hasFilters = Boolean(search || lowOnly);
+              return (
+                <EmptyState
+                  icon={<Boxes strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                  title={hasFilters ? 'No matching stock items' : 'No stock items found'}
+                  description={
+                    hasFilters
+                      ? 'Clear your search or low-stock filter to view all items.'
+                      : 'Add products in the Products section to begin tracking stock.'
+                  }
+                  action={
+                    hasFilters ? (
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
+                          setSearch('');
+                          setLowOnly(false);
+                        }}
+                      >
+                        Clear Filters
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              );
+            })()
           ) : (
             <div className="overflow-x-auto">
               <table className="ui-table text-[13px]">
                 <thead>
                   <tr>
-                    <th>Product Name</th>
+                    <SortableHeader
+                      label="Product Name"
+                      active={sortBy === 'name'}
+                      direction={sortDir}
+                      onClick={() => {
+                        if (sortBy === 'name') setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                        else {
+                          setSortBy('name');
+                          setSortDir('asc');
+                        }
+                      }}
+                    />
                     <th>Product Code</th>
-                    <th className="text-right">Available Qty</th>
+                    <SortableHeader
+                      label="Available Qty"
+                      align="right"
+                      active={sortBy === 'stockMilli'}
+                      direction={sortDir}
+                      onClick={() => {
+                        if (sortBy === 'stockMilli')
+                          setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                        else {
+                          setSortBy('stockMilli');
+                          setSortDir('asc');
+                        }
+                      }}
+                      className="text-right"
+                    />
                     <th>Unit</th>
                     <th className="text-right">Minimum Stock</th>
                     <th>Stock Status</th>
@@ -276,7 +326,15 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
                   </tr>
                 </thead>
                 <tbody>
-                  {products.map((p) => {
+                  {[...products]
+                    .sort((a, b) => {
+                      const cmp =
+                        sortBy === 'name'
+                          ? a.name.localeCompare(b.name)
+                          : a.stockMilli - b.stockMilli;
+                      return sortDir === 'asc' ? cmp : -cmp;
+                    })
+                    .map((p) => {
                     const isOut = p.stockMilli <= 0;
                     const isLow = p.stockMilli > 0 && p.stockMilli <= p.minStockMilli;
                     return (
@@ -439,6 +497,7 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
       <Modal
         open={adjustModal}
         onClose={() => setAdjustModal(false)}
+        hasUnsavedChanges={Boolean(adjReason.trim())}
         title="Manual Stock Adjustment"
         subtitle="Every manual adjustment requires a reason and is recorded permanently."
         maxWidthClass="max-w-md"

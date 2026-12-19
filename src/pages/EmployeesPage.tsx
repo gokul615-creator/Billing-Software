@@ -363,6 +363,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
       <Modal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
+        hasUnsavedChanges={Boolean(newUsername || newDisplayName || newPassword)}
         title="Add Employee Account"
         subtitle="Staff accounts receive billing, customer, product, purchase, stock view, and report view access."
         maxWidthClass="max-w-md"
@@ -429,6 +430,10 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
       <Modal
         open={Boolean(editingUser)}
         onClose={() => setEditingUser(null)}
+        hasUnsavedChanges={Boolean(
+          editingUser &&
+            (editDisplayName !== editingUser.displayName || editActive !== editingUser.isActive),
+        )}
         title={`Edit Account — ${editingUser?.username ?? ''}`}
         maxWidthClass="max-w-sm"
         footer={
@@ -467,6 +472,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
       <Modal
         open={Boolean(resetUser)}
         onClose={() => setResetUser(null)}
+        hasUnsavedChanges={Boolean(resetPassword || resetConfirm)}
         title={`Reset Password — ${resetUser?.displayName ?? ''}`}
         maxWidthClass="max-w-sm"
         footer={
