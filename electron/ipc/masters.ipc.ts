@@ -1,9 +1,12 @@
 import { z } from 'zod';
 import {
+  bulkPriceImportApplySchema,
+  bulkPricePercentageSchema,
   businessSettingsUpdateSchema,
   categoryCreateSchema,
   categoryUpdateSchema,
   customerCreateSchema,
+  customerListFilterSchema,
   customerUpdateSchema,
   idSchema,
   productCreateSchema,
@@ -14,6 +17,7 @@ import {
 } from '../../shared/schemas';
 import { categoryService } from '../services/category.service';
 import { customerService } from '../services/customer.service';
+import { priceImportService } from '../services/price-import.service';
 import { productService } from '../services/product.service';
 import { settingsService } from '../services/settings.service';
 import { AppServiceError, registerProtectedIpc } from './utils';
@@ -66,10 +70,30 @@ export function registerMasterIpcHandlers(): void {
   registerProtectedIpc('products:delete', 'products.delete', idSchema, (id) =>
     productService.delete(id),
   );
+  registerProtectedIpc(
+    'products:previewBulkImport',
+    'products.bulkPriceUpdate',
+    z.string().trim().optional(),
+    (filePath) => priceImportService.previewBulkImport(filePath),
+  );
+  registerProtectedIpc(
+    'products:applyBulkImport',
+    'products.bulkPriceUpdate',
+    bulkPriceImportApplySchema,
+    (input, user) =>
+      priceImportService.applyBulkImport(input, { id: user.id, name: user.displayName }),
+  );
+  registerProtectedIpc(
+    'products:applyPercentageChange',
+    'products.bulkPriceUpdate',
+    bulkPricePercentageSchema,
+    (input, user) =>
+      productService.applyPercentageChange(input, { id: user.id, name: user.displayName }),
+  );
 
   // Customers
-  registerProtectedIpc('customers:list', 'customers.view', optionalSearchSchema, (search) =>
-    customerService.list(search),
+  registerProtectedIpc('customers:list', 'customers.view', customerListFilterSchema, (filter) =>
+    customerService.list(filter),
   );
   registerProtectedIpc('customers:getById', 'customers.view', idSchema, (id) =>
     customerService.getById(id),
@@ -88,6 +112,9 @@ export function registerMasterIpcHandlers(): void {
   );
   registerProtectedIpc('customers:delete', 'customers.delete', idSchema, (id) =>
     customerService.delete(id),
+  );
+  registerProtectedIpc('customers:ensureWalkInRetail', 'customers.create', null, (_, user) =>
+    customerService.ensureWalkInRetail({ id: user.id, name: user.displayName }),
   );
 
   // Suppliers: explicitly blocked across all roles to protect private supplier details

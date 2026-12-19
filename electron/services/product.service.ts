@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
-import { ProductDTO } from '../../shared/types/api';
+import { BulkPriceUpdateResultDTO, ProductDTO } from '../../shared/types/api';
 import { toPaiseNumber } from '../../shared/utils/currency';
+import { GstMode } from '../../shared/utils/gst';
 import { getDb } from '../database/client';
 import { AppServiceError } from '../ipc/utils';
 
@@ -8,7 +9,36 @@ type ProductWithCategory = Prisma.ProductGetPayload<{
   include: { category: { select: { name: true } } };
 }>;
 
+function normalizeGstMode(val?: string | null): GstMode {
+  return val === 'INCLUSIVE' ? 'INCLUSIVE' : 'EXCLUSIVE';
+}
+
+function resolveProductPrices(input: {
+  sellingPricePaise?: number;
+  wholesalePricePaise?: number | null;
+  retailPricePaise?: number | null;
+}) {
+  const wholesale =
+    input.wholesalePricePaise !== undefined
+      ? input.wholesalePricePaise
+      : input.sellingPricePaise !== undefined && input.sellingPricePaise > 0
+        ? input.sellingPricePaise
+        : null;
+  const retail = input.retailPricePaise !== undefined ? input.retailPricePaise : null;
+  const syncedSelling = wholesale ?? retail ?? input.sellingPricePaise ?? 0;
+  return { wholesale, retail, syncedSelling };
+}
+
 export function mapProduct(row: ProductWithCategory): ProductDTO {
+  const wholesalePricePaise =
+    row.wholesalePricePaise !== null && row.wholesalePricePaise !== undefined
+      ? toPaiseNumber(row.wholesalePricePaise)
+      : null;
+  const retailPricePaise =
+    row.retailPricePaise !== null && row.retailPricePaise !== undefined
+      ? toPaiseNumber(row.retailPricePaise)
+      : null;
+
   return {
     id: row.id,
     name: row.name,
@@ -21,6 +51,12 @@ export function mapProduct(row: ProductWithCategory): ProductDTO {
     unit: row.unit,
     purchasePricePaise: toPaiseNumber(row.purchasePricePaise),
     sellingPricePaise: toPaiseNumber(row.sellingPricePaise),
+    wholesalePricePaise,
+    wholesaleGstMode: normalizeGstMode(row.wholesaleGstMode),
+    retailPricePaise,
+    retailGstMode: normalizeGstMode(row.retailGstMode),
+    retailPriceMissing: retailPricePaise === null || retailPricePaise <= 0,
+    wholesalePriceMissing: wholesalePricePaise === null || wholesalePricePaise <= 0,
     mrpPaise: row.mrpPaise !== null ? toPaiseNumber(row.mrpPaise) : null,
     gstBps: row.gstBps,
     stockMilli: row.stockMilli,
@@ -39,6 +75,7 @@ export const productService = {
     categoryId?: number;
     activeOnly?: boolean;
     lowStockOnly?: boolean;
+    priceMissing?: 'ANY' | 'RETAIL' | 'WHOLESALE';
   }): Promise<ProductDTO[]> {
     const db = getDb();
     const search = filter?.search?.trim();
@@ -64,9 +101,16 @@ export const productService = {
       orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
     });
 
-    const mapped = rows.map(mapProduct);
+    let mapped = rows.map(mapProduct);
     if (filter?.lowStockOnly) {
-      return mapped.filter((p) => p.stockMilli <= p.minStockMilli);
+      mapped = mapped.filter((p) => p.stockMilli <= p.minStockMilli);
+    }
+    if (filter?.priceMissing === 'RETAIL') {
+      mapped = mapped.filter((p) => p.retailPriceMissing);
+    } else if (filter?.priceMissing === 'WHOLESALE') {
+      mapped = mapped.filter((p) => p.wholesalePriceMissing);
+    } else if (filter?.priceMissing === 'ANY') {
+      mapped = mapped.filter((p) => p.retailPriceMissing || p.wholesalePriceMissing);
     }
     return mapped;
   },
@@ -93,7 +137,11 @@ export const productService = {
       categoryId?: number | null;
       unit: string;
       purchasePricePaise: number;
-      sellingPricePaise: number;
+      sellingPricePaise?: number;
+      wholesalePricePaise?: number | null;
+      wholesaleGstMode?: GstMode;
+      retailPricePaise?: number | null;
+      retailGstMode?: GstMode;
       mrpPaise?: number | null;
       gstBps: number;
       stockMilli: number;
@@ -102,6 +150,7 @@ export const productService = {
     actor?: { id: number; name: string },
   ): Promise<ProductDTO> {
     const db = getDb();
+    const { wholesale, retail, syncedSelling } = resolveProductPrices(input);
 
     const created = await db.$transaction(async (tx) => {
       const product = await tx.product.create({
@@ -114,7 +163,11 @@ export const productService = {
           categoryId: input.categoryId ?? null,
           unit: input.unit.toUpperCase(),
           purchasePricePaise: BigInt(input.purchasePricePaise),
-          sellingPricePaise: BigInt(input.sellingPricePaise),
+          sellingPricePaise: BigInt(syncedSelling),
+          wholesalePricePaise: wholesale !== null ? BigInt(wholesale) : null,
+          wholesaleGstMode: input.wholesaleGstMode ?? 'EXCLUSIVE',
+          retailPricePaise: retail !== null ? BigInt(retail) : null,
+          retailGstMode: input.retailGstMode ?? 'EXCLUSIVE',
           mrpPaise: input.mrpPaise !== null && input.mrpPaise !== undefined ? BigInt(input.mrpPaise) : null,
           gstBps: input.gstBps,
           stockMilli: input.stockMilli,
@@ -161,7 +214,11 @@ export const productService = {
       categoryId?: number | null;
       unit: string;
       purchasePricePaise: number;
-      sellingPricePaise: number;
+      sellingPricePaise?: number;
+      wholesalePricePaise?: number | null;
+      wholesaleGstMode?: GstMode;
+      retailPricePaise?: number | null;
+      retailGstMode?: GstMode;
       mrpPaise?: number | null;
       gstBps: number;
       minStockMilli: number;
@@ -175,6 +232,8 @@ export const productService = {
       throw new AppServiceError('NOT_FOUND', 'Product not found');
     }
 
+    const { wholesale, retail, syncedSelling } = resolveProductPrices(input);
+
     const updated = await db.product.update({
       where: { id: input.id },
       data: {
@@ -186,7 +245,11 @@ export const productService = {
         categoryId: input.categoryId ?? null,
         unit: input.unit.toUpperCase(),
         purchasePricePaise: BigInt(input.purchasePricePaise),
-        sellingPricePaise: BigInt(input.sellingPricePaise),
+        sellingPricePaise: BigInt(syncedSelling),
+        wholesalePricePaise: wholesale !== null ? BigInt(wholesale) : null,
+        wholesaleGstMode: input.wholesaleGstMode ?? normalizeGstMode(existing.wholesaleGstMode),
+        retailPricePaise: retail !== null ? BigInt(retail) : null,
+        retailGstMode: input.retailGstMode ?? normalizeGstMode(existing.retailGstMode),
         mrpPaise: input.mrpPaise !== null && input.mrpPaise !== undefined ? BigInt(input.mrpPaise) : null,
         gstBps: input.gstBps,
         minStockMilli: input.minStockMilli,
@@ -197,6 +260,64 @@ export const productService = {
     });
 
     return mapProduct(updated);
+  },
+
+  async applyPercentageChange(
+    input: {
+      productIds: number[];
+      target: 'WHOLESALE' | 'RETAIL' | 'BOTH';
+      percentChange: number;
+    },
+    actor?: { id: number; name: string },
+  ): Promise<BulkPriceUpdateResultDTO> {
+    const db = getDb();
+    const uniqueIds = [...new Set(input.productIds)];
+    const deltaBps = Math.round(input.percentChange * 100);
+
+    return db.$transaction(async (tx) => {
+      const products = await tx.product.findMany({
+        where: { id: { in: uniqueIds } },
+      });
+
+      let updatedCount = 0;
+      let skippedCount = 0;
+
+      for (const prod of products) {
+        let nextWholesale =
+          prod.wholesalePricePaise !== null ? toPaiseNumber(prod.wholesalePricePaise) : null;
+        let nextRetail =
+          prod.retailPricePaise !== null ? toPaiseNumber(prod.retailPricePaise) : null;
+        let touched = false;
+
+        if ((input.target === 'WHOLESALE' || input.target === 'BOTH') && nextWholesale !== null && nextWholesale > 0) {
+          nextWholesale = Math.max(1, Math.round((nextWholesale * (10000 + deltaBps)) / 10000));
+          touched = true;
+        }
+        if ((input.target === 'RETAIL' || input.target === 'BOTH') && nextRetail !== null && nextRetail > 0) {
+          nextRetail = Math.max(1, Math.round((nextRetail * (10000 + deltaBps)) / 10000));
+          touched = true;
+        }
+
+        if (!touched) {
+          skippedCount++;
+          continue;
+        }
+
+        const syncedSelling = nextWholesale ?? nextRetail ?? toPaiseNumber(prod.sellingPricePaise);
+        await tx.product.update({
+          where: { id: prod.id },
+          data: {
+            wholesalePricePaise: nextWholesale !== null ? BigInt(nextWholesale) : null,
+            retailPricePaise: nextRetail !== null ? BigInt(nextRetail) : null,
+            sellingPricePaise: BigInt(syncedSelling),
+            ...(actor ? { updatedByUserId: actor.id, updatedByName: actor.name } : {}),
+          },
+        });
+        updatedCount++;
+      }
+
+      return { updatedCount, skippedCount };
+    });
   },
 
   async toggleActive(id: number, isActive: boolean): Promise<ProductDTO> {

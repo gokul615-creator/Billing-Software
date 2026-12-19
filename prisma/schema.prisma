@@ -43,6 +43,7 @@ model BusinessSettings {
   invoiceFooterNote       String   @default("Thank you for your business!")
   enableRoundOff          Boolean  @default(true)
   allowNegativeStock      Boolean  @default(false)
+  allowEmployeePriceOverride Boolean @default(false)
   autoBackupOnExit        Boolean  @default(false)
   backupRetentionCount    Int      @default(10)
   updatedAt               DateTime @updatedAt
@@ -68,9 +69,13 @@ model Product {
   categoryId         Int?
   category           Category?          @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   unit               String             @default("PCS")
-  purchasePricePaise BigInt             @default(0)
-  sellingPricePaise  BigInt             @default(0)
-  mrpPaise           BigInt?
+  purchasePricePaise  BigInt             @default(0)
+  sellingPricePaise   BigInt             @default(0)
+  wholesalePricePaise BigInt?
+  wholesaleGstMode    String             @default("EXCLUSIVE") // EXCLUSIVE | INCLUSIVE
+  retailPricePaise    BigInt?
+  retailGstMode       String             @default("EXCLUSIVE") // EXCLUSIVE | INCLUSIVE
+  mrpPaise            BigInt?
   gstBps             Int                @default(1800)
   stockMilli         Int                @default(0)
   minStockMilli      Int                @default(5000)
@@ -103,6 +108,7 @@ model Customer {
   pincode             String         @default("")
   openingBalancePaise BigInt         @default(0)
   creditLimitPaise    BigInt?
+  defaultPriceType    String         @default("WHOLESALE") // RETAIL | WHOLESALE
   notes               String         @default("")
   isActive            Boolean        @default(true)
   invoices            SalesInvoice[]
@@ -115,6 +121,7 @@ model Customer {
   updatedAt           DateTime       @updatedAt
 
   @@index([name])
+  @@index([defaultPriceType])
 }
 
 model Supplier {
@@ -148,6 +155,7 @@ model SalesInvoice {
   status                    String              @default("FINALIZED") // DRAFT | FINALIZED | CANCELLED
   paymentStatus             String              @default("UNPAID")    // UNPAID | PARTIAL | PAID
   supplyType                String              @default("INTRA_STATE") // INTRA_STATE | INTER_STATE
+  priceType                 String              @default("WHOLESALE") // RETAIL | WHOLESALE
   customerId                Int
   customer                  Customer            @relation(fields: [customerId], references: [id], onDelete: Restrict)
   customerName              String
@@ -187,6 +195,7 @@ model SalesInvoice {
   @@index([invoiceDate])
   @@index([customerId])
   @@index([status])
+  @@index([priceType])
 }
 
 model SalesInvoiceItem {
@@ -201,6 +210,10 @@ model SalesInvoiceItem {
   unit                   String       @default("PCS")
   qtyMilli               Int
   unitPricePaise         BigInt
+  priceTypeSnapshot      String       @default("WHOLESALE") // RETAIL | WHOLESALE
+  gstModeSnapshot        String       @default("EXCLUSIVE") // EXCLUSIVE | INCLUSIVE
+  listPricePaiseSnapshot BigInt?
+  isPriceOverridden      Boolean      @default(false)
   discountBps            Int          @default(0)
   discountPaise          BigInt       @default(0)
   taxablePaise           BigInt

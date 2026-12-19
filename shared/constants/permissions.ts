@@ -5,6 +5,7 @@ export type Permission =
   | 'products.view'
   | 'products.create'
   | 'products.update'
+  | 'products.bulkPriceUpdate'
   | 'products.delete'
   | 'categories.view'
   | 'categories.manage'
@@ -37,6 +38,7 @@ const ADMIN_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'products.view',
   'products.create',
   'products.update',
+  'products.bulkPriceUpdate',
   'products.delete',
   'categories.view',
   'categories.manage',

@@ -7,6 +7,8 @@ export const qtyMilliSchema = z.number().int().positive().max(1_000_000_000);
 export const nonNegativeQtyMilliSchema = z.number().int().nonnegative().max(1_000_000_000);
 export const gstBpsSchema = z.number().int().min(0).max(5000);
 export const discountBpsSchema = z.number().int().min(0).max(10000);
+export const priceTypeSchema = z.enum(['RETAIL', 'WHOLESALE']);
+export const gstModeSchema = z.enum(['EXCLUSIVE', 'INCLUSIVE']);
 
 export const phoneSchema = z
   .string()
@@ -86,6 +88,7 @@ export const businessSettingsUpdateSchema = z.object({
   invoiceFooterNote: z.string().trim().max(500).optional().default(''),
   enableRoundOff: z.boolean().default(true),
   allowNegativeStock: z.boolean().default(false),
+  allowEmployeePriceOverride: z.boolean().default(false),
   autoBackupOnExit: z.boolean().default(false),
   backupRetentionCount: z.number().int().min(1).max(50).default(10),
 });
@@ -101,8 +104,7 @@ export const categoryUpdateSchema = categoryCreateSchema.extend({
   isActive: z.boolean().optional(),
 });
 
-// Product
-export const productCreateSchema = z.object({
+const productBaseFields = {
   name: z.string().trim().min(1, 'Product name is required').max(150),
   sku: z.string().trim().min(1, 'SKU is required').max(60),
   barcode: z.string().trim().max(60).optional().default(''),
@@ -111,17 +113,49 @@ export const productCreateSchema = z.object({
   categoryId: idSchema.nullable().optional(),
   unit: z.string().trim().min(1, 'Unit is required').max(30).default('PCS'),
   purchasePricePaise: paiseSchema,
-  sellingPricePaise: paiseSchema,
+  sellingPricePaise: paiseSchema.optional(),
+  wholesalePricePaise: paiseSchema.nullable().optional(),
+  wholesaleGstMode: gstModeSchema.optional().default('EXCLUSIVE'),
+  retailPricePaise: paiseSchema.nullable().optional(),
+  retailGstMode: gstModeSchema.optional().default('EXCLUSIVE'),
   mrpPaise: paiseSchema.nullable().optional(),
   gstBps: gstBpsSchema.default(1800),
-  stockMilli: nonNegativeQtyMilliSchema.default(0),
-  minStockMilli: nonNegativeQtyMilliSchema.default(5000),
-});
+};
 
-export const productUpdateSchema = productCreateSchema.omit({ stockMilli: true }).extend({
-  id: idSchema,
-  isActive: z.boolean().optional(),
-});
+function hasAtLeastOneSellingPrice(data: {
+  sellingPricePaise?: number;
+  wholesalePricePaise?: number | null;
+  retailPricePaise?: number | null;
+}): boolean {
+  const hasWholesale = data.wholesalePricePaise !== null && data.wholesalePricePaise !== undefined && data.wholesalePricePaise > 0;
+  const hasRetail = data.retailPricePaise !== null && data.retailPricePaise !== undefined && data.retailPricePaise > 0;
+  const hasLegacy = data.sellingPricePaise !== undefined && data.sellingPricePaise > 0;
+  return hasWholesale || hasRetail || hasLegacy;
+}
+
+// Product
+export const productCreateSchema = z
+  .object({
+    ...productBaseFields,
+    stockMilli: nonNegativeQtyMilliSchema.default(0),
+    minStockMilli: nonNegativeQtyMilliSchema.default(5000),
+  })
+  .refine(hasAtLeastOneSellingPrice, {
+    message: 'Enter at least one selling price (Wholesale or Retail)',
+    path: ['wholesalePricePaise'],
+  });
+
+export const productUpdateSchema = z
+  .object({
+    ...productBaseFields,
+    id: idSchema,
+    minStockMilli: nonNegativeQtyMilliSchema.default(5000),
+    isActive: z.boolean().optional(),
+  })
+  .refine(hasAtLeastOneSellingPrice, {
+    message: 'Enter at least one selling price (Wholesale or Retail)',
+    path: ['wholesalePricePaise'],
+  });
 
 export const productListFilterSchema = z
   .object({
@@ -129,8 +163,32 @@ export const productListFilterSchema = z
     categoryId: idSchema.optional(),
     activeOnly: z.boolean().optional(),
     lowStockOnly: z.boolean().optional(),
+    priceMissing: z.enum(['ANY', 'RETAIL', 'WHOLESALE']).optional(),
   })
   .optional();
+
+export const bulkPriceApplyRowSchema = z.object({
+  productId: idSchema,
+  newWholesalePaise: paiseSchema.nullable(),
+  newWholesaleGstMode: gstModeSchema,
+  newRetailPaise: paiseSchema.nullable(),
+  newRetailGstMode: gstModeSchema,
+});
+
+export const bulkPriceImportApplySchema = z.object({
+  rows: z.array(bulkPriceApplyRowSchema).min(1, 'Select at least one row to update'),
+});
+
+export const bulkPricePercentageSchema = z.object({
+  productIds: z.array(idSchema).min(1, 'Select at least one product'),
+  target: z.enum(['WHOLESALE', 'RETAIL', 'BOTH']),
+  percentChange: z
+    .number()
+    .finite()
+    .min(-95, 'Percentage decrease cannot exceed 95%')
+    .max(1000, 'Percentage increase cannot exceed 1000%')
+    .refine((v) => v !== 0, 'Enter a non-zero percentage change'),
+});
 
 // Stock Adjustment
 export const stockAdjustmentSchema = z.object({
@@ -159,12 +217,23 @@ export const partyBaseSchema = z.object({
 
 export const customerCreateSchema = partyBaseSchema.extend({
   creditLimitPaise: paiseSchema.nullable().optional(),
+  defaultPriceType: priceTypeSchema.optional().default('WHOLESALE'),
 });
 
 export const customerUpdateSchema = customerCreateSchema.extend({
   id: idSchema,
   isActive: z.boolean().optional(),
 });
+
+export const customerListFilterSchema = z
+  .union([
+    z.string().trim(),
+    z.object({
+      search: z.string().trim().optional(),
+      defaultPriceType: priceTypeSchema.optional(),
+    }),
+  ])
+  .optional();
 
 export const supplierCreateSchema = partyBaseSchema;
 export const supplierUpdateSchema = supplierCreateSchema.extend({
@@ -177,6 +246,8 @@ export const invoiceLineInputSchema = z.object({
   productId: idSchema,
   qtyMilli: qtyMilliSchema,
   unitPricePaise: paiseSchema,
+  gstModeSnapshot: gstModeSchema.optional(),
+  isPriceOverridden: z.boolean().optional().default(false),
   discountBps: discountBpsSchema.optional().default(0),
   discountPaise: paiseSchema.optional().default(0),
   gstBps: gstBpsSchema,
@@ -188,6 +259,7 @@ export const invoiceCreateSchema = z.object({
   invoiceDate: isoDateSchema,
   dueDate: isoDateSchema.nullable().optional(),
   supplyType: z.enum(['INTRA_STATE', 'INTER_STATE']).optional(),
+  priceType: priceTypeSchema.optional().default('WHOLESALE'),
   finalize: z.boolean().default(true),
   extraDiscountPaise: paiseSchema.optional().default(0),
   notes: z.string().trim().max(1000).optional().default(''),
@@ -214,6 +286,7 @@ export const invoiceListFilterSchema = z
     customerId: idSchema.optional(),
     status: z.enum(['DRAFT', 'FINALIZED', 'CANCELLED']).optional(),
     paymentStatus: z.enum(['UNPAID', 'PARTIAL', 'PAID']).optional(),
+    priceType: priceTypeSchema.optional(),
     fromDate: isoDateSchema.optional(),
     toDate: isoDateSchema.optional(),
   })

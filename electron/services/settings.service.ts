@@ -39,6 +39,7 @@ function mapSettings(row: BusinessSettings): BusinessSettingsDTO {
     invoiceFooterNote: row.invoiceFooterNote,
     enableRoundOff: row.enableRoundOff,
     allowNegativeStock: row.allowNegativeStock,
+    allowEmployeePriceOverride: row.allowEmployeePriceOverride,
     autoBackupOnExit: row.autoBackupOnExit,
     backupRetentionCount: row.backupRetentionCount,
     updatedAt: row.updatedAt.toISOString(),
@@ -90,6 +91,7 @@ export const settingsService = {
     invoiceFooterNote: string;
     enableRoundOff: boolean;
     allowNegativeStock: boolean;
+    allowEmployeePriceOverride: boolean;
     autoBackupOnExit: boolean;
     backupRetentionCount: number;
   }): Promise<BusinessSettingsDTO> {

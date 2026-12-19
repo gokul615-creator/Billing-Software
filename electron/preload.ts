@@ -34,18 +34,22 @@ const api: ElectronApi = {
     update: (payload) => ipcRenderer.invoke('products:update', payload),
     toggleActive: (id, isActive) => ipcRenderer.invoke('products:toggleActive', { id, isActive }),
     delete: (id) => ipcRenderer.invoke('products:delete', id),
+    previewBulkImport: (filePath) => ipcRenderer.invoke('products:previewBulkImport', filePath),
+    applyBulkImport: (payload) => ipcRenderer.invoke('products:applyBulkImport', payload),
+    applyPercentageChange: (payload) => ipcRenderer.invoke('products:applyPercentageChange', payload),
   },
   inventory: {
     adjustStock: (payload) => ipcRenderer.invoke('inventory:adjustStock', payload),
     listMovements: (filter) => ipcRenderer.invoke('inventory:listMovements', filter),
   },
   customers: {
-    list: (search) => ipcRenderer.invoke('customers:list', search),
+    list: (filter) => ipcRenderer.invoke('customers:list', filter),
     getById: (id) => ipcRenderer.invoke('customers:getById', id),
     create: (payload) => ipcRenderer.invoke('customers:create', payload),
     update: (payload) => ipcRenderer.invoke('customers:update', payload),
     toggleActive: (id, isActive) => ipcRenderer.invoke('customers:toggleActive', { id, isActive }),
     delete: (id) => ipcRenderer.invoke('customers:delete', id),
+    ensureWalkInRetail: () => ipcRenderer.invoke('customers:ensureWalkInRetail'),
   },
   invoices: {
     list: (filter) => ipcRenderer.invoke('invoices:list', filter),

@@ -2,6 +2,7 @@ import { Customer } from '@prisma/client';
 import { getStateNameByCode } from '../../shared/constants/gst';
 import { CustomerDTO } from '../../shared/types/api';
 import { toPaiseNumber } from '../../shared/utils/currency';
+import { PriceType } from '../../shared/utils/gst';
 import { getDb } from '../database/client';
 import { AppServiceError } from '../ipc/utils';
 
@@ -28,6 +29,7 @@ function mapCustomer(row: Customer, agg: CustomerAggregates): CustomerDTO {
     pincode: row.pincode,
     openingBalancePaise: opening,
     creditLimitPaise: row.creditLimitPaise !== null ? toPaiseNumber(row.creditLimitPaise) : null,
+    defaultPriceType: row.defaultPriceType === 'RETAIL' ? 'RETAIL' : 'WHOLESALE',
     notes: row.notes,
     isActive: row.isActive,
     totalSalesPaise: agg.totalSalesPaise,
@@ -46,20 +48,26 @@ function normalizePhoneDigits(phone: string): string {
 }
 
 export const customerService = {
-  async list(search?: string): Promise<CustomerDTO[]> {
+  async list(
+    filter?: string | { search?: string; defaultPriceType?: PriceType },
+  ): Promise<CustomerDTO[]> {
     const db = getDb();
-    const q = search?.trim();
+    const q = (typeof filter === 'string' ? filter : filter?.search)?.trim();
+    const priceType = typeof filter === 'object' ? filter?.defaultPriceType : undefined;
     const customers = await db.customer.findMany({
-      where: q
-        ? {
-            OR: [
-              { name: { contains: q } },
-              { phone: { contains: q } },
-              { gstin: { contains: q } },
-              { city: { contains: q } },
-            ],
-          }
-        : undefined,
+      where: {
+        ...(priceType ? { defaultPriceType: priceType } : {}),
+        ...(q
+          ? {
+              OR: [
+                { name: { contains: q } },
+                { phone: { contains: q } },
+                { gstin: { contains: q } },
+                { city: { contains: q } },
+              ],
+            }
+          : {}),
+      },
       orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
     });
 
@@ -142,6 +150,7 @@ export const customerService = {
       pincode: string;
       openingBalancePaise: number;
       creditLimitPaise?: number | null;
+      defaultPriceType?: PriceType;
       notes: string;
     },
     actor?: { id: number; name: string },
@@ -197,6 +206,7 @@ export const customerService = {
           input.creditLimitPaise !== null && input.creditLimitPaise !== undefined
             ? BigInt(input.creditLimitPaise)
             : null,
+        defaultPriceType: input.defaultPriceType ?? 'WHOLESALE',
         notes: input.notes,
         createdByUserId: actor?.id ?? null,
         updatedByUserId: actor?.id ?? null,
@@ -222,6 +232,7 @@ export const customerService = {
       pincode: string;
       openingBalancePaise: number;
       creditLimitPaise?: number | null;
+      defaultPriceType?: PriceType;
       notes: string;
       isActive?: boolean;
     },
@@ -252,6 +263,7 @@ export const customerService = {
           input.creditLimitPaise !== null && input.creditLimitPaise !== undefined
             ? BigInt(input.creditLimitPaise)
             : null,
+        ...(input.defaultPriceType ? { defaultPriceType: input.defaultPriceType } : {}),
         notes: input.notes,
         ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
         ...(actor ? { updatedByUserId: actor.id, updatedByName: actor.name } : {}),
@@ -287,5 +299,46 @@ export const customerService = {
 
     await db.customer.delete({ where: { id } });
     return { deleted: true };
+  },
+
+  async ensureWalkInRetail(actor?: { id: number; name: string }): Promise<CustomerDTO> {
+    const db = getDb();
+    const existing = await db.customer.findFirst({
+      where: {
+        isActive: true,
+        defaultPriceType: 'RETAIL',
+        gstin: '',
+        OR: [
+          { name: 'Walk-in Retail Customer' },
+          { name: 'Walk-in / Retail' },
+          { name: { contains: 'Walk-in' } },
+        ],
+      },
+      orderBy: { id: 'asc' },
+    });
+    if (existing) {
+      return this.getById(existing.id);
+    }
+
+    const settings = await db.businessSettings.findUnique({ where: { id: 1 } });
+    const stateCode = settings?.stateCode || '33';
+    const stateName = settings?.stateName || getStateNameByCode(stateCode) || 'Tamil Nadu';
+    const created = await db.customer.create({
+      data: {
+        name: 'Walk-in Retail Customer',
+        phone: '',
+        gstin: '',
+        stateCode,
+        stateName,
+        defaultPriceType: 'RETAIL',
+        notes: 'Walk-in retail customer (intra-state by business state, no GSTIN required).',
+        isActive: true,
+        createdByUserId: actor?.id ?? null,
+        updatedByUserId: actor?.id ?? null,
+        createdByName: actor?.name ?? '',
+        updatedByName: actor?.name ?? '',
+      },
+    });
+    return mapCustomer(created, { totalSalesPaise: 0, totalPaidPaise: 0, invoiceCount: 0 });
   },
 };

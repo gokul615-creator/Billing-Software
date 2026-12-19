@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import {
   GstReportDTO,
   PurchaseReportDTO,
+  SalesPriceSplitSummaryDTO,
   SalesReportDTO,
   StockReportDTO,
 } from '../../shared/types/api';
@@ -36,8 +37,8 @@ export const reportService = {
       toDate: input.toDate,
     });
 
-    const summary = {
-      invoiceCount: allInvoices.length,
+    const emptySplit = (): SalesPriceSplitSummaryDTO => ({
+      invoiceCount: 0,
       taxablePaise: 0,
       cgstPaise: 0,
       sgstPaise: 0,
@@ -46,11 +47,25 @@ export const reportService = {
       grandTotalPaise: 0,
       paidPaise: 0,
       balancePaise: 0,
-    };
+    });
+
+    const summary = emptySplit();
+    const retailSplit = emptySplit();
+    const wholesaleSplit = emptySplit();
 
     const periodMap = new Map<
       string,
-      { period: string; invoiceCount: number; taxablePaise: number; taxPaise: number; grandTotalPaise: number }
+      {
+        period: string;
+        invoiceCount: number;
+        retailCount: number;
+        wholesaleCount: number;
+        retailTotalPaise: number;
+        wholesaleTotalPaise: number;
+        taxablePaise: number;
+        taxPaise: number;
+        grandTotalPaise: number;
+      }
     >();
     const productMap = new Map<
       number,
@@ -67,6 +82,7 @@ export const reportService = {
     >();
 
     for (const inv of allInvoices) {
+      summary.invoiceCount += 1;
       summary.taxablePaise += inv.taxablePaise;
       summary.cgstPaise += inv.cgstPaise;
       summary.sgstPaise += inv.sgstPaise;
@@ -76,15 +92,37 @@ export const reportService = {
       summary.paidPaise += inv.paidPaise;
       summary.balancePaise += inv.balancePaise;
 
+      const splitBucket = inv.priceType === 'RETAIL' ? retailSplit : wholesaleSplit;
+      splitBucket.invoiceCount += 1;
+      splitBucket.taxablePaise += inv.taxablePaise;
+      splitBucket.cgstPaise += inv.cgstPaise;
+      splitBucket.sgstPaise += inv.sgstPaise;
+      splitBucket.igstPaise += inv.igstPaise;
+      splitBucket.totalTaxPaise += inv.totalTaxPaise;
+      splitBucket.grandTotalPaise += inv.grandTotalPaise;
+      splitBucket.paidPaise += inv.paidPaise;
+      splitBucket.balancePaise += inv.balancePaise;
+
       const pKey = formatPeriodKey(inv.invoiceDate, input.groupBy);
       const periodRow = periodMap.get(pKey) ?? {
         period: pKey,
         invoiceCount: 0,
+        retailCount: 0,
+        wholesaleCount: 0,
+        retailTotalPaise: 0,
+        wholesaleTotalPaise: 0,
         taxablePaise: 0,
         taxPaise: 0,
         grandTotalPaise: 0,
       };
       periodRow.invoiceCount += 1;
+      if (inv.priceType === 'RETAIL') {
+        periodRow.retailCount += 1;
+        periodRow.retailTotalPaise += inv.grandTotalPaise;
+      } else {
+        periodRow.wholesaleCount += 1;
+        periodRow.wholesaleTotalPaise += inv.grandTotalPaise;
+      }
       periodRow.taxablePaise += inv.taxablePaise;
       periodRow.taxPaise += inv.totalTaxPaise;
       periodRow.grandTotalPaise += inv.grandTotalPaise;
@@ -111,6 +149,10 @@ export const reportService = {
 
     return {
       summary,
+      priceTypeSplit: {
+        retail: retailSplit,
+        wholesale: wholesaleSplit,
+      },
       periodBreakdown: Array.from(periodMap.values()).sort((a, b) => a.period.localeCompare(b.period)),
       productWise: Array.from(productMap.values()).sort((a, b) => b.totalPaise - a.totalPaise),
       invoices: allInvoices,

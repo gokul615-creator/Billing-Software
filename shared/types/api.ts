@@ -1,4 +1,5 @@
 import type { Permission, UserRole } from '../constants/permissions';
+import type { GstMode, PriceType } from '../utils/gst';
 
 export type ApiResult<T> =
   | { ok: true; data: T }
@@ -65,6 +66,7 @@ export interface BusinessSettingsDTO {
   invoiceFooterNote: string;
   enableRoundOff: boolean;
   allowNegativeStock: boolean;
+  allowEmployeePriceOverride: boolean;
   autoBackupOnExit: boolean;
   backupRetentionCount: number;
   updatedAt: string;
@@ -92,6 +94,12 @@ export interface ProductDTO {
   unit: string;
   purchasePricePaise: number;
   sellingPricePaise: number;
+  wholesalePricePaise: number | null;
+  wholesaleGstMode: GstMode;
+  retailPricePaise: number | null;
+  retailGstMode: GstMode;
+  retailPriceMissing: boolean;
+  wholesalePriceMissing: boolean;
   mrpPaise: number | null;
   gstBps: number;
   stockMilli: number;
@@ -135,6 +143,7 @@ export interface CustomerDTO {
   pincode: string;
   openingBalancePaise: number;
   creditLimitPaise: number | null;
+  defaultPriceType: PriceType;
   notes: string;
   isActive: boolean;
   totalSalesPaise: number;
@@ -180,6 +189,10 @@ export interface SalesInvoiceItemDTO {
   unit: string;
   qtyMilli: number;
   unitPricePaise: number;
+  priceTypeSnapshot: PriceType;
+  gstModeSnapshot: GstMode;
+  listPricePaiseSnapshot: number | null;
+  isPriceOverridden: boolean;
   discountBps: number;
   discountPaise: number;
   taxablePaise: number;
@@ -200,6 +213,7 @@ export interface SalesInvoiceDTO {
   status: 'DRAFT' | 'FINALIZED' | 'CANCELLED';
   paymentStatus: 'UNPAID' | 'PARTIAL' | 'PAID';
   supplyType: 'INTRA_STATE' | 'INTER_STATE';
+  priceType: PriceType;
   customerId: number;
   customerName: string;
   customerPhone: string;
@@ -328,21 +342,74 @@ export interface DashboardSummaryDTO {
   recentInvoices: SalesInvoiceDTO[];
 }
 
+export interface SalesPriceSplitSummaryDTO {
+  invoiceCount: number;
+  taxablePaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  totalTaxPaise: number;
+  grandTotalPaise: number;
+  paidPaise: number;
+  balancePaise: number;
+}
+
+export interface BulkPriceMatchedRowDTO {
+  rowNumber: number;
+  productId: number;
+  sku: string;
+  productName: string;
+  oldWholesalePaise: number | null;
+  newWholesalePaise: number | null;
+  oldWholesaleGstMode: GstMode;
+  newWholesaleGstMode: GstMode;
+  oldRetailPaise: number | null;
+  newRetailPaise: number | null;
+  oldRetailGstMode: GstMode;
+  newRetailGstMode: GstMode;
+}
+
+export interface BulkPriceUnmatchedRowDTO {
+  rowNumber: number;
+  sku: string;
+  productName: string;
+  retailRaw: string;
+  wholesaleRaw: string;
+}
+
+export interface BulkPriceInvalidRowDTO {
+  rowNumber: number;
+  sku: string;
+  reason: string;
+}
+
+export interface BulkPriceImportPreviewDTO {
+  filePath: string | null;
+  fileName: string;
+  totalRows: number;
+  matched: BulkPriceMatchedRowDTO[];
+  unmatched: BulkPriceUnmatchedRowDTO[];
+  invalid: BulkPriceInvalidRowDTO[];
+}
+
+export interface BulkPriceUpdateResultDTO {
+  updatedCount: number;
+  skippedCount: number;
+}
+
 export interface SalesReportDTO {
-  summary: {
-    invoiceCount: number;
-    taxablePaise: number;
-    cgstPaise: number;
-    sgstPaise: number;
-    igstPaise: number;
-    totalTaxPaise: number;
-    grandTotalPaise: number;
-    paidPaise: number;
-    balancePaise: number;
+  summary: SalesPriceSplitSummaryDTO;
+  priceTypeSplit: {
+    retail: SalesPriceSplitSummaryDTO;
+    wholesale: SalesPriceSplitSummaryDTO;
   };
   periodBreakdown: Array<{
     period: string;
     invoiceCount: number;
+    retailCount: number;
+    wholesaleCount: number;
+    retailTotalPaise: number;
+    wholesaleTotalPaise: number;
     taxablePaise: number;
     taxPaise: number;
     grandTotalPaise: number;
@@ -489,18 +556,22 @@ export interface ElectronApi {
     update: (payload: unknown) => Promise<ApiResult<ProductDTO>>;
     toggleActive: (id: number, isActive: boolean) => Promise<ApiResult<ProductDTO>>;
     delete: (id: number) => Promise<ApiResult<{ deleted: boolean }>>;
+    previewBulkImport: (filePath?: string) => Promise<ApiResult<BulkPriceImportPreviewDTO>>;
+    applyBulkImport: (payload: unknown) => Promise<ApiResult<BulkPriceUpdateResultDTO>>;
+    applyPercentageChange: (payload: unknown) => Promise<ApiResult<BulkPriceUpdateResultDTO>>;
   };
   inventory: {
     adjustStock: (payload: unknown) => Promise<ApiResult<ProductDTO>>;
     listMovements: (filter?: { productId?: number; limit?: number }) => Promise<ApiResult<StockMovementDTO[]>>;
   };
   customers: {
-    list: (search?: string) => Promise<ApiResult<CustomerDTO[]>>;
+    list: (filter?: string | { search?: string; defaultPriceType?: PriceType }) => Promise<ApiResult<CustomerDTO[]>>;
     getById: (id: number) => Promise<ApiResult<CustomerDTO>>;
     create: (payload: unknown) => Promise<ApiResult<CustomerDTO>>;
     update: (payload: unknown) => Promise<ApiResult<CustomerDTO>>;
     toggleActive: (id: number, isActive: boolean) => Promise<ApiResult<CustomerDTO>>;
     delete: (id: number) => Promise<ApiResult<{ deleted: boolean }>>;
+    ensureWalkInRetail: () => Promise<ApiResult<CustomerDTO>>;
   };
   invoices: {
     list: (filter?: unknown) => Promise<ApiResult<SalesInvoiceDTO[]>>;

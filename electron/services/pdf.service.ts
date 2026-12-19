@@ -295,6 +295,7 @@ export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: Business
         <p><strong>Invoice #:</strong> <span class="mono">${escapeHtml(invoice.invoiceNumber)}</span></p>
         <p><strong>Date:</strong> ${escapeHtml(formatDateDDMMYYYY(invoice.invoiceDate))}</p>
         ${invoice.dueDate ? `<p><strong>Due Date:</strong> ${escapeHtml(formatDateDDMMYYYY(invoice.dueDate))}</p>` : ''}
+        <p><strong>Price List:</strong> ${invoice.priceType === 'RETAIL' ? 'Retail' : 'Wholesale'}</p>
         <p><strong>Supply:</strong> ${isInterState ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)'}</p>
       </div>
     </div>
@@ -346,7 +347,7 @@ export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: Business
           <td><strong>${escapeHtml(item.productName)}</strong><br/><span class="mono" style="color:#4F584A;font-size:9px;">${escapeHtml(item.sku)}</span></td>
           ${!isCompact ? `<td class="mono">${escapeHtml(item.hsnCode || '—')}</td>` : ''}
           <td class="num">${escapeHtml(formatQty(item.qtyMilli, item.unit))}</td>
-          <td class="num">${escapeHtml(formatINR(item.unitPricePaise, { showSymbol: false }))}</td>
+          <td class="num">${escapeHtml(formatINR(item.unitPricePaise, { showSymbol: false }))}${item.gstModeSnapshot === 'INCLUSIVE' ? '<br/><span style="color:#5F665A;font-size:8px;">(Incl. GST)</span>' : ''}</td>
           <td class="num">${escapeHtml(formatINR(item.discountPaise, { showSymbol: false }))}</td>
           <td class="num">${escapeHtml(formatINR(item.taxablePaise, { showSymbol: false }))}</td>
           <td class="num">${escapeHtml(formatGstRate(item.gstBps))}</td>

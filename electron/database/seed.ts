@@ -32,35 +32,61 @@ const DEFAULT_CATEGORIES = [
   },
 ];
 
+async function hasColumn(prisma: PrismaClient, table: string, column: string): Promise<boolean> {
+  const cols = await prisma.$queryRawUnsafe<Array<{ name: string }>>(`PRAGMA table_info("${table}")`);
+  return cols.some((c) => c.name === column);
+}
+
 export async function ensureDefaultSeedData(prisma: PrismaClient): Promise<void> {
-  await prisma.businessSettings.upsert({
-    where: { id: 1 },
-    update: {},
-    create: {
-      id: 1,
-      businessName: 'GARUDA PACKS',
-      tagline: 'Disposable Products, Packaging Materials & Baking Supplies',
-      stateName: 'Tamil Nadu',
-      stateCode: '33',
-      invoicePrefix: 'INV',
-      nextInvoiceNumber: 1,
-      purchasePrefix: 'PUR',
-      nextPurchaseNumber: 1,
-      paymentPrefix: 'PAY',
-      nextPaymentNumber: 1,
-      expensePrefix: 'EXP',
-      nextExpenseNumber: 1,
-      financialYearStartMonth: 4,
-      defaultInvoiceFormat: 'A4_GST',
-      defaultTerms:
+  const hasSettingsDualCol = await hasColumn(prisma, 'BusinessSettings', 'allowEmployeePriceOverride');
+  if (hasSettingsDualCol) {
+    await prisma.businessSettings.upsert({
+      where: { id: 1 },
+      update: {},
+      create: {
+        id: 1,
+        businessName: 'GARUDA PACKS',
+        tagline: 'Disposable Products, Packaging Materials & Baking Supplies',
+        stateName: 'Tamil Nadu',
+        stateCode: '33',
+        invoicePrefix: 'INV',
+        nextInvoiceNumber: 1,
+        purchasePrefix: 'PUR',
+        nextPurchaseNumber: 1,
+        paymentPrefix: 'PAY',
+        nextPaymentNumber: 1,
+        expensePrefix: 'EXP',
+        nextExpenseNumber: 1,
+        financialYearStartMonth: 4,
+        defaultInvoiceFormat: 'A4_GST',
+        defaultTerms:
+          '1. Goods once sold will not be taken back.\n2. All disputes subject to local jurisdiction.',
+        invoiceFooterNote: 'Thank you for choosing GARUDA PACKS!',
+        enableRoundOff: true,
+        allowNegativeStock: false,
+        allowEmployeePriceOverride: false,
+        autoBackupOnExit: false,
+        backupRetentionCount: 10,
+      },
+    });
+  } else {
+    // Support legacy pre-dual-pricing databases during sequential migration tests
+    await prisma.$executeRawUnsafe(`
+      INSERT OR IGNORE INTO "BusinessSettings" (
+        "id", "businessName", "tagline", "stateName", "stateCode",
+        "invoicePrefix", "nextInvoiceNumber", "purchasePrefix", "nextPurchaseNumber",
+        "paymentPrefix", "nextPaymentNumber", "expensePrefix", "nextExpenseNumber",
+        "financialYearStartMonth", "defaultInvoiceFormat", "defaultTerms",
+        "invoiceFooterNote", "enableRoundOff", "allowNegativeStock",
+        "autoBackupOnExit", "backupRetentionCount", "updatedAt"
+      ) VALUES (
+        1, 'GARUDA PACKS', 'Disposable Products, Packaging Materials & Baking Supplies', 'Tamil Nadu', '33',
+        'INV', 1, 'PUR', 1, 'PAY', 1, 'EXP', 1, 4, 'A4_GST',
         '1. Goods once sold will not be taken back.\n2. All disputes subject to local jurisdiction.',
-      invoiceFooterNote: 'Thank you for choosing GARUDA PACKS!',
-      enableRoundOff: true,
-      allowNegativeStock: false,
-      autoBackupOnExit: false,
-      backupRetentionCount: 10,
-    },
-  });
+        'Thank you for choosing GARUDA PACKS!', 1, 0, 0, 10, CURRENT_TIMESTAMP
+      )
+    `);
+  }
 
   const existingCategoryCount = await prisma.category.count();
   if (existingCategoryCount === 0) {
@@ -72,5 +98,25 @@ export async function ensureDefaultSeedData(prisma: PrismaClient): Promise<void>
       });
     }
     logger.info('Seeded default GARUDA PACKS product categories', { count: DEFAULT_CATEGORIES.length });
+  }
+
+  const hasCustomerDualCol = await hasColumn(prisma, 'Customer', 'defaultPriceType');
+  if (hasCustomerDualCol) {
+    const existingCustomerCount = await prisma.customer.count();
+    if (existingCustomerCount === 0) {
+      await prisma.customer.create({
+        data: {
+          name: 'Walk-in Retail Customer',
+          phone: '',
+          gstin: '',
+          stateName: 'Tamil Nadu',
+          stateCode: '33',
+          defaultPriceType: 'RETAIL',
+          notes: 'Default walk-in retail billing customer (no GSTIN required).',
+          isActive: true,
+        },
+      });
+      logger.info('Seeded default Walk-in Retail customer');
+    }
   }
 }

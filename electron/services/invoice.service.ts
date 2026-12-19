@@ -7,6 +7,8 @@ import {
   calculateLinesWithExtraDiscount,
   determineSupplyType,
   formatDocumentNumber,
+  GstMode,
+  PriceType,
 } from '../../shared/utils/gst';
 import { formatQty } from '../../shared/utils/quantity';
 import { getDb } from '../database/client';
@@ -25,6 +27,7 @@ export function mapInvoice(row: InvoiceWithItems): SalesInvoiceDTO {
     status: row.status as SalesInvoiceDTO['status'],
     paymentStatus: row.paymentStatus as SalesInvoiceDTO['paymentStatus'],
     supplyType: row.supplyType as SalesInvoiceDTO['supplyType'],
+    priceType: (row.priceType === 'RETAIL' ? 'RETAIL' : 'WHOLESALE') as PriceType,
     customerId: row.customerId,
     customerName: row.customerName,
     customerPhone: row.customerPhone,
@@ -61,6 +64,13 @@ export function mapInvoice(row: InvoiceWithItems): SalesInvoiceDTO {
       unit: item.unit,
       qtyMilli: item.qtyMilli,
       unitPricePaise: toPaiseNumber(item.unitPricePaise),
+      priceTypeSnapshot: (item.priceTypeSnapshot === 'RETAIL' ? 'RETAIL' : 'WHOLESALE') as PriceType,
+      gstModeSnapshot: (item.gstModeSnapshot === 'INCLUSIVE' ? 'INCLUSIVE' : 'EXCLUSIVE') as GstMode,
+      listPricePaiseSnapshot:
+        item.listPricePaiseSnapshot !== null && item.listPricePaiseSnapshot !== undefined
+          ? toPaiseNumber(item.listPricePaiseSnapshot)
+          : null,
+      isPriceOverridden: item.isPriceOverridden,
       discountBps: item.discountBps,
       discountPaise: toPaiseNumber(item.discountPaise),
       taxablePaise: toPaiseNumber(item.taxablePaise),
@@ -85,6 +95,7 @@ export const invoiceService = {
     customerId?: number;
     status?: 'DRAFT' | 'FINALIZED' | 'CANCELLED';
     paymentStatus?: 'UNPAID' | 'PARTIAL' | 'PAID';
+    priceType?: PriceType;
     fromDate?: string;
     toDate?: string;
   }): Promise<SalesInvoiceDTO[]> {
@@ -96,6 +107,7 @@ export const invoiceService = {
         ...(filter?.customerId ? { customerId: filter.customerId } : {}),
         ...(filter?.status ? { status: filter.status } : {}),
         ...(filter?.paymentStatus ? { paymentStatus: filter.paymentStatus } : {}),
+        ...(filter?.priceType ? { priceType: filter.priceType } : {}),
         ...(filter?.fromDate || filter?.toDate
           ? {
               invoiceDate: {
@@ -140,6 +152,7 @@ export const invoiceService = {
       invoiceDate: string;
       dueDate?: string | null;
       supplyType?: 'INTRA_STATE' | 'INTER_STATE';
+      priceType?: PriceType;
       finalize: boolean;
       extraDiscountPaise: number;
       notes: string;
@@ -148,6 +161,8 @@ export const invoiceService = {
         productId: number;
         qtyMilli: number;
         unitPricePaise: number;
+        gstModeSnapshot?: GstMode;
+        isPriceOverridden?: boolean;
         discountBps: number;
         discountPaise: number;
         gstBps: number;
@@ -190,12 +205,16 @@ export const invoiceService = {
         throw new AppServiceError('NOT_FOUND', 'Selected customer not found');
       }
 
+      let existingDraft: InvoiceWithItems | null = null;
       if (input.id) {
-        const existing = await tx.salesInvoice.findUnique({ where: { id: input.id } });
-        if (!existing) {
+        existingDraft = await tx.salesInvoice.findUnique({
+          where: { id: input.id },
+          include: { items: true },
+        });
+        if (!existingDraft) {
           throw new AppServiceError('NOT_FOUND', 'Draft invoice not found');
         }
-        if (existing.status !== 'DRAFT') {
+        if (existingDraft.status !== 'DRAFT') {
           throw new AppServiceError(
             'IMMUTABLE_RECORD',
             'Finalized or cancelled invoices cannot be edited.',
@@ -232,33 +251,135 @@ export const invoiceService = {
 
       const supplyType =
         input.supplyType ?? determineSupplyType(settings.stateCode, customer.stateCode);
+      const priceType: PriceType =
+        input.priceType ??
+        (customer.defaultPriceType === 'RETAIL' ? 'RETAIL' : 'WHOLESALE');
+      const priceLabel = priceType === 'RETAIL' ? 'Retail' : 'Wholesale';
+      const canOverridePrice =
+        !actor || actor.role === 'ADMIN' || settings.allowEmployeePriceOverride;
+
+      // Consume saved draft items safely by matching position/properties for Employee draft finalization checks
+      const unusedDraftIndices = new Set<number>(
+        existingDraft ? existingDraft.items.map((_, idx) => idx) : [],
+      );
+      if (existingDraft && !canOverridePrice && existingDraft.priceType !== priceType) {
+        const draftHadOverride = existingDraft.items.some((d) => d.isPriceOverridden);
+        if (draftHadOverride) {
+          throw new AppServiceError(
+            'FORBIDDEN',
+            'Price type cannot be changed on an Admin-priced draft by an Employee.',
+          );
+        }
+      }
 
       const lineInputs = input.items.map((line) => {
         const product = productMap.get(line.productId);
         if (!product) {
           throw new AppServiceError('NOT_FOUND', `Product ID ${line.productId} not found`);
         }
+
+        const rawListPrice =
+          priceType === 'RETAIL' ? product.retailPricePaise : product.wholesalePricePaise;
+        const listGstMode: GstMode =
+          (priceType === 'RETAIL' ? product.retailGstMode : product.wholesaleGstMode) === 'INCLUSIVE'
+            ? 'INCLUSIVE'
+            : 'EXCLUSIVE';
+        const listPricePaise =
+          rawListPrice !== null && rawListPrice !== undefined ? toPaiseNumber(rawListPrice) : null;
+
+        // Check if this line matches an unchanged item from a saved draft
+        let matchedDraftItem: InvoiceWithItems['items'][number] | null = null;
+        if (existingDraft && existingDraft.priceType === priceType) {
+          for (const dIdx of unusedDraftIndices) {
+            const d = existingDraft.items[dIdx];
+            const dMode: GstMode = d.gstModeSnapshot === 'INCLUSIVE' ? 'INCLUSIVE' : 'EXCLUSIVE';
+            if (
+              d.productId === line.productId &&
+              toPaiseNumber(d.unitPricePaise) === line.unitPricePaise &&
+              dMode === (line.gstModeSnapshot ?? dMode) &&
+              Boolean(line.isPriceOverridden) === d.isPriceOverridden
+            ) {
+              matchedDraftItem = d;
+              unusedDraftIndices.delete(dIdx);
+              break;
+            }
+          }
+        }
+
+        if (!matchedDraftItem && (listPricePaise === null || listPricePaise <= 0)) {
+          throw new AppServiceError(
+            'MISSING_PRICE',
+            `Product "${product.name}" (${product.sku}) does not have a ${priceLabel} price set.`,
+          );
+        }
+
+        const effectiveListSnapshot =
+          matchedDraftItem?.listPricePaiseSnapshot !== null &&
+          matchedDraftItem?.listPricePaiseSnapshot !== undefined
+            ? toPaiseNumber(matchedDraftItem.listPricePaiseSnapshot)
+            : listPricePaise;
+        const effectiveGstMode: GstMode = matchedDraftItem
+          ? matchedDraftItem.gstModeSnapshot === 'INCLUSIVE'
+            ? 'INCLUSIVE'
+            : 'EXCLUSIVE'
+          : (line.gstModeSnapshot ?? listGstMode);
+
+        const isPriceMatchesList = listPricePaise !== null && line.unitPricePaise === listPricePaise;
+        const isModeMatchesList = effectiveGstMode === listGstMode;
+
+        if (!canOverridePrice) {
+          if (matchedDraftItem) {
+            // Employee may finalize an Admin-saved draft only if every price & flag on the saved item is unchanged
+          } else if (!isPriceMatchesList || !isModeMatchesList || line.isPriceOverridden) {
+            throw new AppServiceError(
+              'FORBIDDEN',
+              'Employees are not permitted to override item prices.',
+            );
+          }
+        }
+
+        const resolvedOverridden = matchedDraftItem
+          ? matchedDraftItem.isPriceOverridden
+          : effectiveListSnapshot !== null
+            ? line.unitPricePaise !== effectiveListSnapshot
+            : true;
+
         return {
           line,
           product,
+          priceTypeSnapshot: priceType,
+          gstModeSnapshot: effectiveGstMode,
+          listPricePaiseSnapshot: effectiveListSnapshot,
+          isPriceOverridden: resolvedOverridden,
           calcInput: {
             qtyMilli: line.qtyMilli,
             unitPricePaise: line.unitPricePaise,
             discountBps: line.discountBps,
             discountPaise: line.discountPaise,
             gstBps: line.gstBps,
+            gstMode: effectiveGstMode,
             supplyType,
           },
         };
       });
+
+      if (existingDraft && !canOverridePrice) {
+        for (const unconsumedIdx of unusedDraftIndices) {
+          if (existingDraft.items[unconsumedIdx].isPriceOverridden) {
+            throw new AppServiceError(
+              'FORBIDDEN',
+              'Employees cannot alter or remove Admin-priced lines on a saved draft.',
+            );
+          }
+        }
+      }
 
       const calcs = calculateLinesWithExtraDiscount(
         lineInputs.map((x) => x.calcInput),
         input.extraDiscountPaise,
       );
       const lineCalculations = lineInputs.map((x, idx) => ({
-        line: x.line,
-        product: x.product,
+        ...x,
         calc: calcs[idx],
       }));
 
@@ -306,6 +427,7 @@ export const invoiceService = {
         status: input.finalize ? 'FINALIZED' : 'DRAFT',
         paymentStatus,
         supplyType,
+        priceType,
         customerId: customer.id,
         customerName: customer.name,
         customerPhone: customer.phone,
@@ -336,15 +458,29 @@ export const invoiceService = {
         terms: input.terms || settings.defaultTerms,
       };
 
-      const itemRows = lineCalculations.map(({ line, product, calc }) => ({
-        productId: product.id,
-        productName: product.name,
-        sku: product.sku,
-        hsnCode: product.hsnCode,
-        unit: product.unit,
-        qtyMilli: line.qtyMilli,
-        unitPricePaise: BigInt(line.unitPricePaise),
-        discountBps: calc.discountBps,
+      const itemRows = lineCalculations.map(
+        ({
+          line,
+          product,
+          calc,
+          priceTypeSnapshot,
+          gstModeSnapshot,
+          listPricePaiseSnapshot,
+          isPriceOverridden,
+        }) => ({
+          productId: product.id,
+          productName: product.name,
+          sku: product.sku,
+          hsnCode: product.hsnCode,
+          unit: product.unit,
+          qtyMilli: line.qtyMilli,
+          unitPricePaise: BigInt(line.unitPricePaise),
+          priceTypeSnapshot,
+          gstModeSnapshot,
+          listPricePaiseSnapshot:
+            listPricePaiseSnapshot !== null ? BigInt(listPricePaiseSnapshot) : null,
+          isPriceOverridden,
+          discountBps: calc.discountBps,
         discountPaise: BigInt(calc.discountPaise),
         taxablePaise: BigInt(calc.taxablePaise),
         gstBps: calc.gstBps,
