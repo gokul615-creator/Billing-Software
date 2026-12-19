@@ -4,8 +4,9 @@ import { extractStateCodeFromGstin, INDIAN_STATES } from '@shared/constants/gst'
 import { hasPermission } from '@shared/constants/permissions';
 import { AuthUserDTO, CustomerDTO, PaymentDTO, SalesInvoiceDTO } from '@shared/types/api';
 import { formatINR, paiseToDecimalString, rupeesToPaise } from '@shared/utils/currency';
+import { PriceType } from '@shared/utils/gst';
 import { SearchInput } from '../components/common/SearchInput';
-import { StatusBadge } from '../components/ui/Badge';
+import { Badge, StatusBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
@@ -28,6 +29,7 @@ interface CustomerFormState {
   gstin: string;
   stateName: string;
   stateCode: string;
+  defaultPriceType: PriceType;
   openingBalanceStr: string;
 }
 
@@ -39,6 +41,7 @@ const EMPTY_FORM: CustomerFormState = {
   gstin: '',
   stateName: 'Tamil Nadu',
   stateCode: '33',
+  defaultPriceType: 'WHOLESALE',
   openingBalanceStr: '0',
 };
 
@@ -59,6 +62,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [priceTypeFilter, setPriceTypeFilter] = useState<'' | PriceType>('');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<CustomerFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -74,7 +78,12 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
     setLoading(true);
     setLoadError(null);
     try {
-      const data = await unwrapApi(window.api.customers.list(search || undefined));
+      const data = await unwrapApi(
+        window.api.customers.list({
+          search: search || undefined,
+          defaultPriceType: priceTypeFilter || undefined,
+        }),
+      );
       setCustomers(data);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load customers';
@@ -83,7 +92,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [search, toast]);
+  }, [search, priceTypeFilter, toast]);
 
   useEffect(() => {
     const t = setTimeout(loadCustomers, 160);
@@ -112,6 +121,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
       gstin: c.gstin,
       stateName: c.stateName,
       stateCode: c.stateCode,
+      defaultPriceType: c.defaultPriceType,
       openingBalanceStr: paiseToDecimalString(c.openingBalancePaise),
     });
     setModalOpen(true);
@@ -151,6 +161,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
         pincode: '',
         openingBalancePaise: rupeesToPaise(form.openingBalanceStr || '0'),
         creditLimitPaise: null,
+        defaultPriceType: form.defaultPriceType,
         notes: '',
       };
       if (form.id) {
@@ -201,13 +212,23 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
       />
 
       <Card>
-        <div className="border-b border-olive-border p-4">
+        <div className="flex flex-wrap items-center gap-3 border-b border-olive-border p-4">
           <SearchInput
             value={search}
             onChange={setSearch}
             placeholder="Search customers by name, mobile, or GSTIN..."
-            className="max-w-md"
+            className="min-w-[220px] flex-1 max-w-md"
           />
+          <select
+            aria-label="Filter by customer price type"
+            value={priceTypeFilter}
+            onChange={(e) => setPriceTypeFilter(e.target.value as '' | PriceType)}
+            className="h-10 rounded-[8px] border border-olive-border bg-white px-3 text-[14px] text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+          >
+            <option value="">All Price Types</option>
+            <option value="WHOLESALE">Wholesale</option>
+            <option value="RETAIL">Retail</option>
+          </select>
         </div>
 
         {loading ? (
@@ -229,6 +250,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
               <thead>
                 <tr>
                   <th className="!px-2.5">Customer Name</th>
+                  <th className="!px-2">Price List</th>
                   <th className="!px-2">Mobile</th>
                   <th className="!px-2">Address &amp; State</th>
                   <th className="!px-2">GSTIN</th>
@@ -247,6 +269,11 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                       >
                         {c.name}
                       </span>
+                    </td>
+                    <td className="whitespace-nowrap !px-2">
+                      <Badge tone={c.defaultPriceType === 'RETAIL' ? 'green' : 'olive'}>
+                        {c.defaultPriceType === 'RETAIL' ? 'Retail' : 'Wholesale'}
+                      </Badge>
                     </td>
                     <td className="whitespace-nowrap !px-2 tabular-nums text-olive-muted">
                       {c.phone || '—'}
@@ -426,6 +453,18 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
               value={form.openingBalanceStr}
               onChange={(e) => setForm({ ...form, openingBalanceStr: e.target.value })}
             />
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <Select
+              label="Default Price Type"
+              value={form.defaultPriceType}
+              onChange={(e) =>
+                setForm({ ...form, defaultPriceType: e.target.value as PriceType })
+              }
+            >
+              <option value="WHOLESALE">Wholesale</option>
+              <option value="RETAIL">Retail</option>
+            </Select>
           </div>
         </form>
       </Modal>

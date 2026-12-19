@@ -1,10 +1,26 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Edit2, FolderTree, Package, Plus, Power, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  Edit2,
+  FileSpreadsheet,
+  FolderTree,
+  Package,
+  Percent,
+  Plus,
+  Power,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { GST_RATE_SLABS, PRODUCT_UNITS } from '@shared/constants/gst';
 import { hasPermission } from '@shared/constants/permissions';
-import { AuthUserDTO, CategoryDTO, ProductDTO } from '@shared/types/api';
-import { formatINR } from '@shared/utils/currency';
-import { formatGstRate } from '@shared/utils/gst';
+import {
+  AuthUserDTO,
+  BulkPriceImportPreviewDTO,
+  CategoryDTO,
+  ProductDTO,
+} from '@shared/types/api';
+import { formatINR, paiseToDecimalString, rupeesToPaise } from '@shared/utils/currency';
+import { formatGstRate, GstMode } from '@shared/utils/gst';
 import { formatQty, milliToQty, qtyToMilli } from '@shared/utils/quantity';
 import { SearchInput } from '../components/common/SearchInput';
 import { Badge, StatusBadge } from '../components/ui/Badge';
@@ -18,6 +34,7 @@ import { Input } from '../components/ui/Input';
 import { LoadingState } from '../components/ui/LoadingState';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Select } from '../components/ui/Select';
 import { useToast } from '../hooks/useToast';
 import { unwrapApi } from '../lib/api';
@@ -31,7 +48,10 @@ interface ProductFormState {
   unitChoice: string;
   customUnit: string;
   purchasePricePaise: number;
-  sellingPricePaise: number;
+  wholesalePriceStr: string;
+  wholesaleGstMode: GstMode;
+  retailPriceStr: string;
+  retailGstMode: GstMode;
   gstBps: number;
   stockQty: string;
   minStockQty: string;
@@ -46,7 +66,10 @@ const EMPTY_FORM: ProductFormState = {
   unitChoice: 'PACKET',
   customUnit: '',
   purchasePricePaise: 0,
-  sellingPricePaise: 0,
+  wholesalePriceStr: '',
+  wholesaleGstMode: 'EXCLUSIVE',
+  retailPriceStr: '',
+  retailGstMode: 'EXCLUSIVE',
   gstBps: 1800,
   stockQty: '0',
   minStockQty: '5',
@@ -66,6 +89,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 }) => {
   const canDeleteProduct = hasPermission(currentUser.role, 'products.delete');
   const canManageCategories = hasPermission(currentUser.role, 'categories.manage');
+  const canBulkPriceUpdate = hasPermission(currentUser.role, 'products.bulkPriceUpdate');
   const toast = useToast();
   const [products, setProducts] = useState<ProductDTO[]>([]);
   const [categories, setCategories] = useState<CategoryDTO[]>([]);
@@ -74,6 +98,18 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [priceMissingFilter, setPriceMissingFilter] = useState<'' | 'ANY' | 'RETAIL' | 'WHOLESALE'>('');
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+
+  // Bulk Price Update Modal state (Admin only)
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [bulkTab, setBulkTab] = useState<'import' | 'percent'>('import');
+  const [bulkPreview, setBulkPreview] = useState<BulkPriceImportPreviewDTO | null>(null);
+  const [bulkPreviewTab, setBulkPreviewTab] = useState<'matched' | 'unmatched' | 'invalid'>('matched');
+  const [bulkLoading, setBulkLoading] = useState(false);
+  const [bulkApplying, setBulkApplying] = useState(false);
+  const [pctTarget, setPctTarget] = useState<'BOTH' | 'WHOLESALE' | 'RETAIL'>('BOTH');
+  const [pctChangeStr, setPctChangeStr] = useState('5');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
@@ -100,6 +136,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             search: search || undefined,
             categoryId: categoryFilter ? Number(categoryFilter) : undefined,
             lowStockOnly,
+            priceMissing: priceMissingFilter || undefined,
           }),
         ),
         unwrapApi(window.api.categories.list()),
@@ -113,7 +150,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [search, categoryFilter, lowStockOnly, toast]);
+  }, [search, categoryFilter, lowStockOnly, priceMissingFilter, toast]);
 
   useEffect(() => {
     const timer = setTimeout(loadData, 160);
@@ -143,7 +180,11 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       unitChoice: isStandard ? p.unit : 'CUSTOM',
       customUnit: isStandard ? '' : p.unit,
       purchasePricePaise: p.purchasePricePaise,
-      sellingPricePaise: p.sellingPricePaise,
+      wholesalePriceStr:
+        p.wholesalePricePaise !== null ? paiseToDecimalString(p.wholesalePricePaise) : '',
+      wholesaleGstMode: p.wholesaleGstMode,
+      retailPriceStr: p.retailPricePaise !== null ? paiseToDecimalString(p.retailPricePaise) : '',
+      retailGstMode: p.retailGstMode,
       gstBps: p.gstBps,
       stockQty: String(milliToQty(p.stockMilli)),
       minStockQty: String(milliToQty(p.minStockMilli)),
@@ -161,6 +202,24 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       return;
     }
 
+    const wholesalePricePaise = form.wholesalePriceStr.trim()
+      ? rupeesToPaise(form.wholesalePriceStr)
+      : null;
+    const retailPricePaise = form.retailPriceStr.trim()
+      ? rupeesToPaise(form.retailPriceStr)
+      : null;
+
+    if (
+      (wholesalePricePaise === null || wholesalePricePaise <= 0) &&
+      (retailPricePaise === null || retailPricePaise <= 0)
+    ) {
+      toast.error(
+        'Selling price required',
+        'Enter at least one selling price (Wholesale or Retail). Both are recommended.',
+      );
+      return;
+    }
+
     setSaving(true);
     try {
       const basePayload = {
@@ -172,7 +231,11 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         categoryId: form.categoryId ? Number(form.categoryId) : null,
         unit: resolvedUnit,
         purchasePricePaise: form.purchasePricePaise,
-        sellingPricePaise: form.sellingPricePaise,
+        sellingPricePaise: wholesalePricePaise ?? retailPricePaise ?? 0,
+        wholesalePricePaise,
+        wholesaleGstMode: form.wholesaleGstMode,
+        retailPricePaise,
+        retailGstMode: form.retailGstMode,
         mrpPaise: null,
         gstBps: form.gstBps,
         minStockMilli: qtyToMilli(form.minStockQty || '0'),
@@ -267,13 +330,104 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     await loadData();
   };
 
+  const handleChooseImportFile = async () => {
+    setBulkLoading(true);
+    try {
+      const preview = await unwrapApi(window.api.products.previewBulkImport());
+      if (preview.filePath) {
+        setBulkPreview(preview);
+        setBulkPreviewTab('matched');
+      }
+    } catch (err) {
+      toast.error('Failed to read price list', err instanceof Error ? err.message : undefined);
+    } finally {
+      setBulkLoading(false);
+    }
+  };
+
+  const handleApplyBulkImport = async () => {
+    if (!bulkPreview || bulkPreview.matched.length === 0) return;
+    setBulkApplying(true);
+    try {
+      const res = await unwrapApi(
+        window.api.products.applyBulkImport({
+          rows: bulkPreview.matched.map((r) => ({
+            productId: r.productId,
+            newWholesalePaise: r.newWholesalePaise,
+            newWholesaleGstMode: r.newWholesaleGstMode,
+            newRetailPaise: r.newRetailPaise,
+            newRetailGstMode: r.newRetailGstMode,
+          })),
+        }),
+      );
+      toast.success('Bulk prices updated', `${res.updatedCount} product(s) updated cleanly.`);
+      setBulkPreview(null);
+      setBulkModalOpen(false);
+      await loadData();
+    } catch (err) {
+      toast.error('Failed to apply price update', err instanceof Error ? err.message : undefined);
+    } finally {
+      setBulkApplying(false);
+    }
+  };
+
+  const handleApplyPercentageChange = async () => {
+    const pct = Number(pctChangeStr);
+    if (selectedIds.length === 0) {
+      toast.error('Select products', 'Tick one or more products in the table first.');
+      return;
+    }
+    if (!Number.isFinite(pct) || pct === 0) {
+      toast.error('Enter a percentage', 'Enter a non-zero percentage (e.g. 5 or -5).');
+      return;
+    }
+    setBulkApplying(true);
+    try {
+      const res = await unwrapApi(
+        window.api.products.applyPercentageChange({
+          productIds: selectedIds,
+          target: pctTarget,
+          percentChange: pct,
+        }),
+      );
+      toast.success(
+        'Prices adjusted',
+        `Updated ${res.updatedCount} product(s)${res.skippedCount > 0 ? `, skipped ${res.skippedCount} missing prices` : ''}.`,
+      );
+      setBulkModalOpen(false);
+      setSelectedIds([]);
+      await loadData();
+    } catch (err) {
+      toast.error('Percentage update failed', err instanceof Error ? err.message : undefined);
+    } finally {
+      setBulkApplying(false);
+    }
+  };
+
+  const selectedProducts = products.filter((p) => selectedIds.includes(p.id));
+  const formRetailPaise = form.retailPriceStr.trim() ? rupeesToPaise(form.retailPriceStr) : null;
+  const retailBelowPurchase =
+    formRetailPaise !== null && formRetailPaise > 0 && formRetailPaise < form.purchasePricePaise;
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Products & Categories"
-        subtitle="Manage disposable products, packaging items, baking supplies, pricing, GST slabs, and stock alerts."
+        subtitle="Manage disposable products, packaging items, baking supplies, Retail & Wholesale prices, GST slabs, and stock alerts."
         actions={
           <>
+            {canBulkPriceUpdate && (
+              <Button
+                variant="secondary"
+                icon={<Upload strokeWidth={1.75} className="h-[18px] w-[18px] text-olive-primary" />}
+                onClick={() => {
+                  setBulkTab(selectedIds.length > 0 ? 'percent' : 'import');
+                  setBulkModalOpen(true);
+                }}
+              >
+                Bulk Price Update{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
+              </Button>
+            )}
             {canManageCategories && (
               <Button
                 variant="secondary"
@@ -319,6 +473,19 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               </option>
             ))}
           </select>
+          <select
+            aria-label="Filter by price missing"
+            value={priceMissingFilter}
+            onChange={(e) =>
+              setPriceMissingFilter(e.target.value as '' | 'ANY' | 'RETAIL' | 'WHOLESALE')
+            }
+            className="h-10 rounded-[8px] border border-olive-border bg-white px-3 text-[14px] text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+          >
+            <option value="">All Price Status</option>
+            <option value="RETAIL">Retail Price Missing</option>
+            <option value="WHOLESALE">Wholesale Price Missing</option>
+            <option value="ANY">Any Price Missing</option>
+          </select>
           <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-[8px] border border-olive-border bg-olive-pale px-3 text-[13px] font-semibold text-olive-dark">
             <input
               type="checkbox"
@@ -348,27 +515,61 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             <table className="ui-table text-[13px]">
               <thead>
                 <tr>
-                  <th className="!px-2.5">Product Name</th>
-                  <th className="!px-2">Code</th>
-                  <th className="!px-2">Category</th>
-                  <th className="!px-2">Unit</th>
-                  <th className="!px-2 text-right">Purchase</th>
-                  <th className="!px-2 text-right">Selling</th>
-                  <th className="!px-2 text-right">GST</th>
-                  <th className="!px-2 text-right">Stock</th>
-                  <th className="!px-2.5 text-right">Actions</th>
+                  {canBulkPriceUpdate && (
+                    <th className="w-[34px] !px-2">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all products"
+                        checked={
+                          products.length > 0 && products.every((p) => selectedIds.includes(p.id))
+                        }
+                        onChange={(e) =>
+                          setSelectedIds(e.target.checked ? products.map((p) => p.id) : [])
+                        }
+                        className="h-4 w-4 rounded border-olive-border accent-olive-primary"
+                      />
+                    </th>
+                  )}
+                  <th className="!px-2">Product Name</th>
+                  <th className="!px-1.5">Code</th>
+                  <th className="!px-1.5">Category</th>
+                  <th className="!px-1.5">Unit</th>
+                  <th className="!px-1.5 text-right">Purchase</th>
+                  <th className="!px-1.5 text-right">Retail</th>
+                  <th className="!px-1.5 text-right">Wholesale</th>
+                  <th className="!px-1.5 text-right">GST</th>
+                  <th className="!px-1.5 text-right">Stock</th>
+                  <th className="!px-2 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {products.map((p) => {
                   const isOut = p.stockMilli <= 0;
                   const isLow = p.stockMilli > 0 && p.stockMilli <= p.minStockMilli;
+                  const isSelected = selectedIds.includes(p.id);
                   return (
                     <tr key={p.id}>
-                      <td className="!px-2.5">
+                      {canBulkPriceUpdate && (
+                        <td className="!px-2">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${p.name}`}
+                            checked={isSelected}
+                            onChange={(e) =>
+                              setSelectedIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, p.id]
+                                  : prev.filter((id) => id !== p.id),
+                              )
+                            }
+                            className="h-4 w-4 rounded border-olive-border accent-olive-primary"
+                          />
+                        </td>
+                      )}
+                      <td className="!px-2">
                         <div className="flex items-center gap-1.5">
                           <span
-                            className="max-w-[180px] truncate font-medium text-olive-ink"
+                            className="max-w-[155px] truncate font-medium text-olive-ink"
                             title={p.name}
                           >
                             {p.name}
@@ -376,28 +577,53 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                           {!p.isActive && <Badge tone="slate">Inactive</Badge>}
                         </div>
                       </td>
-                      <td className="whitespace-nowrap !px-2 font-mono text-[12px] text-olive-muted">
+                      <td className="whitespace-nowrap !px-1.5 font-mono text-[12px] text-olive-muted">
                         {p.sku}
                       </td>
                       <td
-                        className="max-w-[120px] truncate !px-2 text-olive-muted"
+                        className="max-w-[105px] truncate !px-1.5 text-olive-muted"
                         title={p.categoryName || 'Uncategorized'}
                       >
                         {p.categoryName || 'Uncategorized'}
                       </td>
-                      <td className="whitespace-nowrap !px-2 text-[12px] font-semibold text-olive-dark">
+                      <td className="whitespace-nowrap !px-1.5 text-[12px] font-semibold text-olive-dark">
                         {p.unit}
                       </td>
-                      <td className="whitespace-nowrap !px-2 text-right tabular-nums text-olive-muted">
+                      <td className="whitespace-nowrap !px-1.5 text-right tabular-nums text-olive-muted">
                         {formatINR(p.purchasePricePaise)}
                       </td>
-                      <td className="whitespace-nowrap !px-2 text-right font-semibold tabular-nums text-olive-dark">
-                        {formatINR(p.sellingPricePaise)}
+                      <td className="whitespace-nowrap !px-1.5 text-right tabular-nums">
+                        {p.retailPriceMissing ? (
+                          <Badge tone="amber">Retail missing</Badge>
+                        ) : (
+                          <div>
+                            <span className="font-semibold text-olive-dark">
+                              {formatINR(p.retailPricePaise ?? 0)}
+                            </span>
+                            <span className="ml-1 text-[10px] text-olive-muted">
+                              {p.retailGstMode === 'INCLUSIVE' ? 'Incl.' : 'Excl.'}
+                            </span>
+                          </div>
+                        )}
                       </td>
-                      <td className="whitespace-nowrap !px-2 text-right text-[12px] tabular-nums text-olive-muted">
+                      <td className="whitespace-nowrap !px-1.5 text-right tabular-nums">
+                        {p.wholesalePriceMissing ? (
+                          <Badge tone="red">Missing</Badge>
+                        ) : (
+                          <div>
+                            <span className="font-semibold text-olive-dark">
+                              {formatINR(p.wholesalePricePaise ?? 0)}
+                            </span>
+                            <span className="ml-1 text-[10px] text-olive-muted">
+                              {p.wholesaleGstMode === 'INCLUSIVE' ? 'Incl.' : 'Excl.'}
+                            </span>
+                          </div>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap !px-1.5 text-right text-[12px] tabular-nums text-olive-muted">
                         {formatGstRate(p.gstBps)}
                       </td>
-                      <td className="whitespace-nowrap !px-2 text-right">
+                      <td className="whitespace-nowrap !px-1.5 text-right">
                         <div className="inline-flex items-center gap-1.5">
                           <span className="font-semibold tabular-nums text-olive-ink">
                             {formatQty(p.stockMilli, p.unit)}
@@ -553,23 +779,23 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             </div>
           </div>
 
-          {/* Group 2: Pricing & Tax */}
-          <div className="space-y-3 border-t border-olive-border pt-4">
-            <p className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
-              Pricing &amp; GST
-            </p>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {/* Group 2: Dual Pricing & GST */}
+          <div className="space-y-4 border-t border-olive-border pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+                Pricing &amp; GST
+              </p>
+              <span className="text-[12px] text-olive-muted">
+                Enter at least one selling price (both Retail &amp; Wholesale recommended)
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <CurrencyInput
                 label="Purchase Price (₹)"
                 required
                 valuePaise={form.purchasePricePaise}
                 onChangePaise={(v) => setForm({ ...form, purchasePricePaise: v })}
-              />
-              <CurrencyInput
-                label="Selling Price (₹)"
-                required
-                valuePaise={form.sellingPricePaise}
-                onChangePaise={(v) => setForm({ ...form, sellingPricePaise: v })}
               />
               <Select
                 label="GST Rate"
@@ -583,6 +809,64 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                 ))}
               </Select>
             </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="space-y-3 rounded-[10px] border border-olive-border bg-olive-pale/50 p-3">
+                <p className="text-[12px] font-semibold text-olive-dark">Wholesale Price</p>
+                <Input
+                  label="Wholesale Price (₹)"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="Leave blank if missing"
+                  value={form.wholesalePriceStr}
+                  onChange={(e) => setForm({ ...form, wholesalePriceStr: e.target.value })}
+                />
+                <Select
+                  label="Wholesale GST Mode"
+                  value={form.wholesaleGstMode}
+                  onChange={(e) =>
+                    setForm({ ...form, wholesaleGstMode: e.target.value as GstMode })
+                  }
+                >
+                  <option value="EXCLUSIVE">GST Exclusive (+ GST added)</option>
+                  <option value="INCLUSIVE">GST Inclusive (tax included)</option>
+                </Select>
+              </div>
+
+              <div className="space-y-3 rounded-[10px] border border-olive-border bg-olive-pale/50 p-3">
+                <p className="text-[12px] font-semibold text-olive-dark">Retail Price</p>
+                <Input
+                  label="Retail Price (₹)"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="Leave blank if missing"
+                  value={form.retailPriceStr}
+                  onChange={(e) => setForm({ ...form, retailPriceStr: e.target.value })}
+                />
+                <Select
+                  label="Retail GST Mode"
+                  value={form.retailGstMode}
+                  onChange={(e) =>
+                    setForm({ ...form, retailGstMode: e.target.value as GstMode })
+                  }
+                >
+                  <option value="EXCLUSIVE">GST Exclusive (+ GST added)</option>
+                  <option value="INCLUSIVE">GST Inclusive (tax included)</option>
+                </Select>
+              </div>
+            </div>
+
+            {retailBelowPurchase && (
+              <div className="flex items-center gap-2 rounded-[8px] border border-[#EED9A4] bg-olive-warningBg px-3 py-2 text-[13px] text-olive-warning">
+                <AlertTriangle strokeWidth={1.75} className="h-[18px] w-[18px] shrink-0" />
+                <span>
+                  Warning: Retail price ({formatINR(formRetailPaise ?? 0)}) is lower than Purchase
+                  price ({formatINR(form.purchasePricePaise)}).
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Group 3: Stock Levels */}
@@ -761,6 +1045,331 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         confirmLabel="Delete Category"
         variant="danger"
       />
+
+      {/* Admin-Only Bulk Price Update & Percentage Change Modal */}
+      {canBulkPriceUpdate && (
+        <Modal
+          open={bulkModalOpen}
+          onClose={() => setBulkModalOpen(false)}
+          title="Bulk Price Update"
+          subtitle="Import Retail & Wholesale price lists from CSV / Excel (.xlsx) or adjust selected items by percentage."
+          maxWidthClass="max-w-4xl"
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setBulkModalOpen(false)}>
+                Close
+              </Button>
+              {bulkTab === 'import' && bulkPreview && bulkPreview.matched.length > 0 && (
+                <Button
+                  loading={bulkApplying}
+                  onClick={() => void handleApplyBulkImport()}
+                >
+                  Apply {bulkPreview.matched.length} Matched Updates
+                </Button>
+              )}
+              {bulkTab === 'percent' && (
+                <Button
+                  loading={bulkApplying}
+                  disabled={selectedProducts.length === 0}
+                  onClick={() => void handleApplyPercentageChange()}
+                >
+                  Apply % Change ({selectedProducts.length} Items)
+                </Button>
+              )}
+            </>
+          }
+        >
+          <div className="space-y-4">
+            <SegmentedControl
+              ariaLabel="Bulk update mode"
+              value={bulkTab}
+              onChange={(val) => setBulkTab(val as 'import' | 'percent')}
+              options={[
+                { value: 'import', label: 'Import CSV / Excel (.xlsx)' },
+                {
+                  value: 'percent',
+                  label: 'Percentage Change',
+                  badge: selectedProducts.length > 0 ? selectedProducts.length : undefined,
+                },
+              ]}
+            />
+
+            {bulkTab === 'import' ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-olive-border bg-olive-pale/60 p-4">
+                  <div className="space-y-1 text-[13px] text-olive-ink">
+                    <p className="font-semibold">
+                      Match by Product Code (SKU) — Preview Before Saving
+                    </p>
+                    <p className="text-[12px] text-olive-muted">
+                      Expected headers:{' '}
+                      <span className="font-mono">
+                        Product Code, Wholesale Price, Wholesale GST Mode, Retail Price, Retail GST Mode
+                      </span>
+                    </p>
+                  </div>
+                  <Button
+                    icon={<FileSpreadsheet strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                    loading={bulkLoading}
+                    onClick={() => void handleChooseImportFile()}
+                  >
+                    Choose CSV / Excel File
+                  </Button>
+                </div>
+
+                {bulkPreview && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                      <span className="font-medium text-olive-ink">
+                        File: <strong className="font-mono">{bulkPreview.fileName}</strong> (
+                        {bulkPreview.totalRows} data rows)
+                      </span>
+                      <span className="text-[12px] font-medium text-olive-muted">
+                        Preview only — no prices updated until you confirm below
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setBulkPreviewTab('matched')}
+                        className={`rounded-[10px] border p-3 text-left transition-colors ${
+                          bulkPreviewTab === 'matched'
+                            ? 'border-olive-primary bg-olive-light/60'
+                            : 'border-olive-border bg-white'
+                        }`}
+                      >
+                        <p className="text-[11px] font-semibold uppercase text-olive-muted">
+                          Matched Rows
+                        </p>
+                        <p className="mt-1 text-[20px] font-bold tabular-nums text-olive-success">
+                          {bulkPreview.matched.length}
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBulkPreviewTab('unmatched')}
+                        className={`rounded-[10px] border p-3 text-left transition-colors ${
+                          bulkPreviewTab === 'unmatched'
+                            ? 'border-olive-primary bg-olive-light/60'
+                            : 'border-olive-border bg-white'
+                        }`}
+                      >
+                        <p className="text-[11px] font-semibold uppercase text-olive-muted">
+                          Unmatched SKUs
+                        </p>
+                        <p className="mt-1 text-[20px] font-bold tabular-nums text-olive-warning">
+                          {bulkPreview.unmatched.length}
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBulkPreviewTab('invalid')}
+                        className={`rounded-[10px] border p-3 text-left transition-colors ${
+                          bulkPreviewTab === 'invalid'
+                            ? 'border-olive-primary bg-olive-light/60'
+                            : 'border-olive-border bg-white'
+                        }`}
+                      >
+                        <p className="text-[11px] font-semibold uppercase text-olive-muted">
+                          Invalid Rows
+                        </p>
+                        <p className="mt-1 text-[20px] font-bold tabular-nums text-olive-danger">
+                          {bulkPreview.invalid.length}
+                        </p>
+                      </button>
+                    </div>
+
+                    <div className="max-h-72 overflow-y-auto rounded-[12px] border border-olive-border">
+                      {bulkPreviewTab === 'matched' ? (
+                        bulkPreview.matched.length === 0 ? (
+                          <div className="p-6 text-center text-[13px] text-olive-muted">
+                            No matching product codes found in this file.
+                          </div>
+                        ) : (
+                          <table className="ui-table text-[12px]">
+                            <thead>
+                              <tr>
+                                <th>Row</th>
+                                <th>Code</th>
+                                <th>Product</th>
+                                <th className="text-right">Old Wholesale</th>
+                                <th className="text-right">New Wholesale</th>
+                                <th className="text-right">Old Retail</th>
+                                <th className="text-right">New Retail</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {bulkPreview.matched.map((r) => (
+                                <tr key={r.productId}>
+                                  <td className="tabular-nums text-olive-muted">{r.rowNumber}</td>
+                                  <td className="font-mono">{r.sku}</td>
+                                  <td className="max-w-[160px] truncate" title={r.productName}>
+                                    {r.productName}
+                                  </td>
+                                  <td className="text-right tabular-nums text-olive-muted">
+                                    {r.oldWholesalePaise !== null
+                                      ? `${formatINR(r.oldWholesalePaise)} (${r.oldWholesaleGstMode === 'INCLUSIVE' ? 'Incl' : 'Excl'})`
+                                      : 'Missing'}
+                                  </td>
+                                  <td className="text-right font-semibold tabular-nums text-olive-dark">
+                                    {r.newWholesalePaise !== null
+                                      ? `${formatINR(r.newWholesalePaise)} (${r.newWholesaleGstMode === 'INCLUSIVE' ? 'Incl' : 'Excl'})`
+                                      : 'Missing'}
+                                  </td>
+                                  <td className="text-right tabular-nums text-olive-muted">
+                                    {r.oldRetailPaise !== null
+                                      ? `${formatINR(r.oldRetailPaise)} (${r.oldRetailGstMode === 'INCLUSIVE' ? 'Incl' : 'Excl'})`
+                                      : 'Missing'}
+                                  </td>
+                                  <td className="text-right font-semibold tabular-nums text-olive-dark">
+                                    {r.newRetailPaise !== null
+                                      ? `${formatINR(r.newRetailPaise)} (${r.newRetailGstMode === 'INCLUSIVE' ? 'Incl' : 'Excl'})`
+                                      : 'Missing'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        )
+                      ) : bulkPreviewTab === 'unmatched' ? (
+                        bulkPreview.unmatched.length === 0 ? (
+                          <div className="p-6 text-center text-[13px] text-olive-muted">
+                            All product codes matched existing items.
+                          </div>
+                        ) : (
+                          <table className="ui-table text-[12px]">
+                            <thead>
+                              <tr>
+                                <th>Row</th>
+                                <th>Product Code</th>
+                                <th>Name in File</th>
+                                <th>Wholesale Raw</th>
+                                <th>Retail Raw</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {bulkPreview.unmatched.map((r) => (
+                                <tr key={`${r.rowNumber}-${r.sku}`}>
+                                  <td className="tabular-nums text-olive-muted">{r.rowNumber}</td>
+                                  <td className="font-mono font-semibold text-olive-warning">{r.sku}</td>
+                                  <td>{r.productName || '—'}</td>
+                                  <td>{r.wholesaleRaw || '—'}</td>
+                                  <td>{r.retailRaw || '—'}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        )
+                      ) : bulkPreview.invalid.length === 0 ? (
+                        <div className="p-6 text-center text-[13px] text-olive-muted">
+                          No invalid rows in this file.
+                        </div>
+                      ) : (
+                        <table className="ui-table text-[12px]">
+                          <thead>
+                            <tr>
+                              <th>Row</th>
+                              <th>Product Code</th>
+                              <th>Validation Error</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {bulkPreview.invalid.map((r, idx) => (
+                              <tr key={`${r.rowNumber}-${idx}`}>
+                                <td className="tabular-nums text-olive-muted">{r.rowNumber}</td>
+                                <td className="font-mono">{r.sku}</td>
+                                <td className="text-olive-danger">{r.reason}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {selectedProducts.length === 0 ? (
+                  <EmptyState
+                    icon={<Percent strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                    title="No products selected"
+                    description="Tick the checkboxes next to products in the table first, then open Bulk Price Update."
+                  />
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      <Select
+                        label="Apply To Price List"
+                        value={pctTarget}
+                        onChange={(e) =>
+                          setPctTarget(e.target.value as 'BOTH' | 'WHOLESALE' | 'RETAIL')
+                        }
+                      >
+                        <option value="BOTH">Both Retail &amp; Wholesale</option>
+                        <option value="WHOLESALE">Wholesale Price Only</option>
+                        <option value="RETAIL">Retail Price Only</option>
+                      </Select>
+                      <Input
+                        label="Percentage Change (%)"
+                        type="number"
+                        step="0.01"
+                        value={pctChangeStr}
+                        onChange={(e) => setPctChangeStr(e.target.value)}
+                        hint="Positive to increase (e.g. 5), negative to reduce (e.g. -5)"
+                      />
+                    </div>
+                    <div className="max-h-64 overflow-y-auto rounded-[12px] border border-olive-border">
+                      <table className="ui-table text-[12px]">
+                        <thead>
+                          <tr>
+                            <th>Product</th>
+                            <th className="text-right">Wholesale (Old → New)</th>
+                            <th className="text-right">Retail (Old → New)</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedProducts.map((p) => {
+                            const deltaBps = Math.round((Number(pctChangeStr) || 0) * 100);
+                            const calcNext = (cur: number | null) =>
+                              cur !== null && cur > 0
+                                ? Math.max(1, Math.round((cur * (10000 + deltaBps)) / 10000))
+                                : null;
+                            const nextW =
+                              pctTarget === 'WHOLESALE' || pctTarget === 'BOTH'
+                                ? calcNext(p.wholesalePricePaise)
+                                : p.wholesalePricePaise;
+                            const nextR =
+                              pctTarget === 'RETAIL' || pctTarget === 'BOTH'
+                                ? calcNext(p.retailPricePaise)
+                                : p.retailPricePaise;
+                            return (
+                              <tr key={p.id}>
+                                <td className="font-medium text-olive-ink">{p.name}</td>
+                                <td className="text-right tabular-nums">
+                                  {p.wholesalePricePaise !== null
+                                    ? `${formatINR(p.wholesalePricePaise)} → ${formatINR(nextW ?? 0)}`
+                                    : 'Missing (skipped)'}
+                                </td>
+                                <td className="text-right tabular-nums">
+                                  {p.retailPricePaise !== null
+                                    ? `${formatINR(p.retailPricePaise)} → ${formatINR(nextR ?? 0)}`
+                                    : 'Missing (skipped)'}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
     </div>
   );
 };

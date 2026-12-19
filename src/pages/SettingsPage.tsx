@@ -320,6 +320,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
                     />
                     Allow Negative Stock (Not Recommended)
                   </label>
+
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] font-medium text-olive-ink">
+                    <input
+                      type="checkbox"
+                      checked={form.allowEmployeePriceOverride}
+                      onChange={(e) =>
+                        setForm({ ...form, allowEmployeePriceOverride: e.target.checked })
+                      }
+                      className="h-4 w-4 rounded border-olive-border accent-olive-primary"
+                    />
+                    Allow Employees to Override Billing Line Prices
+                  </label>
                 </div>
               </div>
             </Card>
