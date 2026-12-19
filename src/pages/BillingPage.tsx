@@ -1665,14 +1665,14 @@ export const BillingPage: React.FC<BillingPageProps> = ({
               placeholder="From DD/MM/YYYY"
               value={fromDate}
               onChange={setFromDate}
-              className="w-[178px] shrink-0"
+              className="w-[156px] shrink-0"
             />
             <DateInput
               ariaLabel="To date"
               placeholder="To DD/MM/YYYY"
               value={toDate}
               onChange={setToDate}
-              className="w-[178px] shrink-0"
+              className="w-[156px] shrink-0"
             />
           </div>
 
@@ -1694,42 +1694,45 @@ export const BillingPage: React.FC<BillingPageProps> = ({
               <table className="ui-table text-[13px]">
                 <thead>
                   <tr>
-                    <th className="px-3">Invoice #</th>
-                    <th className="px-3">Date</th>
-                    <th className="px-3">Customer</th>
-                    <th className="px-3">Price List</th>
-                    <th className="px-3">Tax</th>
-                    <th className="px-3">Status</th>
-                    <th className="px-3">Payment</th>
-                    <th className="px-3 text-right">Total</th>
-                    <th className="px-3 text-right">Balance</th>
-                    <th className="px-3 text-right">Actions</th>
+                    <th className="!px-2">Invoice #</th>
+                    <th className="!px-2">Date</th>
+                    <th className="!px-2">Customer</th>
+                    <th className="!px-2">Price List</th>
+                    <th className="!px-2">Tax</th>
+                    <th className="!px-2">Status</th>
+                    <th className="!px-2">Payment</th>
+                    <th className="!px-2 text-right">Total</th>
+                    <th className="!px-2 text-right">Balance</th>
+                    <th className="!px-2 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {invoices.map((inv) => (
                     <tr key={inv.id}>
-                      <td className="whitespace-nowrap px-3 font-mono text-[13px] font-semibold text-olive-dark">
+                      <td
+                        className="max-w-[140px] truncate whitespace-nowrap !px-2 font-mono text-[12px] font-semibold text-olive-dark"
+                        title={inv.invoiceNumber}
+                      >
                         {inv.invoiceNumber}
                       </td>
-                      <td className="whitespace-nowrap px-3 text-[13px] tabular-nums text-olive-muted">
+                      <td className="whitespace-nowrap !px-2 text-[12px] tabular-nums text-olive-muted">
                         {formatDateDDMMYYYY(inv.invoiceDate)}
                       </td>
                       <td
-                        className="max-w-[180px] truncate px-3 font-medium text-olive-ink"
+                        className="max-w-[138px] truncate !px-2 font-medium text-olive-ink"
                         title={inv.customerName}
                       >
                         {inv.customerName}
                       </td>
-                      <td className="px-3">
+                      <td className="!px-2">
                         <Badge tone={inv.priceType === 'RETAIL' ? 'green' : 'olive'}>
                           {inv.priceType === 'RETAIL' ? 'Retail' : 'Wholesale'}
                         </Badge>
                       </td>
-                      <td className="whitespace-nowrap px-3 text-[12px] text-olive-muted">
+                      <td className="whitespace-nowrap !px-2 text-[12px] text-olive-muted">
                         {inv.supplyType === 'INTER_STATE' ? 'IGST' : 'CGST/SGST'}
                       </td>
-                      <td className="px-3">
+                      <td className="!px-2">
                         <StatusBadge
                           status={
                             inv.status === 'FINALIZED'
@@ -1740,16 +1743,16 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                           }
                         />
                       </td>
-                      <td className="px-3">
+                      <td className="!px-2">
                         <StatusBadge status={inv.paymentStatus} />
                       </td>
-                      <td className="whitespace-nowrap px-3 text-right font-semibold tabular-nums text-olive-ink">
+                      <td className="whitespace-nowrap !px-2 text-right font-semibold tabular-nums text-olive-ink">
                         {formatINR(inv.grandTotalPaise)}
                       </td>
-                      <td className="whitespace-nowrap px-3 text-right font-medium tabular-nums text-olive-warning">
+                      <td className="whitespace-nowrap !px-2 text-right font-medium tabular-nums text-olive-warning">
                         {formatINR(inv.balancePaise)}
                       </td>
-                      <td className="whitespace-nowrap px-3 text-right">
+                      <td className="whitespace-nowrap !px-2 text-right">
                         <div className="inline-flex items-center justify-end gap-0.5">
                           {inv.status === 'DRAFT' ? (
                             <>
