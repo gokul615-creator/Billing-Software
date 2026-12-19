@@ -24,6 +24,7 @@ export const Modal: React.FC<ModalProps> = ({
   footer,
 }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const titleId = React.useId();
@@ -33,14 +34,15 @@ export const Modal: React.FC<ModalProps> = ({
 
     const previouslyFocused = document.activeElement as HTMLElement | null;
 
-    // Focus first interactive element strictly once when dialog opens
+    // Focus first interactive element inside modal body strictly once when dialog opens
     const focusTimer = window.setTimeout(() => {
       const root = dialogRef.current;
       if (!root || root.getClientRects().length === 0) return;
       if (!root.contains(document.activeElement)) {
         const autofocusTarget = root.querySelector<HTMLElement>('[autofocus]');
+        const firstBodyFocusable = bodyRef.current?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
         const firstFocusable =
-          autofocusTarget || root.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+          autofocusTarget || firstBodyFocusable || root.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
         firstFocusable?.focus();
       }
     }, 10);
@@ -134,7 +136,9 @@ export const Modal: React.FC<ModalProps> = ({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-6">{children}</div>
+        <div ref={bodyRef} className="flex-1 overflow-y-auto px-6 py-6">
+          {children}
+        </div>
 
         {footer && (
           <div className="flex items-center justify-end gap-3 border-t border-olive-border bg-olive-bg px-6 py-4">

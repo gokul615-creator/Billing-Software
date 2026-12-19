@@ -77,6 +77,14 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
     void loadUsers();
   }, [loadUsers]);
 
+  const openCreateModal = () => {
+    setNewUsername('');
+    setNewDisplayName('');
+    setNewPassword('');
+    setShowNewPassword(false);
+    setCreateOpen(true);
+  };
+
   const handleCreateEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingCreate) return;
@@ -205,7 +213,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
         actions={
           <Button
             icon={<Plus strokeWidth={1.75} className="h-[18px] w-[18px]" />}
-            onClick={() => setCreateOpen(true)}
+            onClick={openCreateModal}
           >
             Add Employee
           </Button>
@@ -262,7 +270,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
             icon={<Users strokeWidth={1.75} className="h-[18px] w-[18px]" />}
             title="No user accounts found"
             description="Create an employee account to allow counter staff to sign in and create bills."
-            action={<Button onClick={() => setCreateOpen(true)}>Add Employee</Button>}
+            action={<Button onClick={openCreateModal}>Add Employee</Button>}
           />
         ) : (
           <div className="overflow-x-auto">

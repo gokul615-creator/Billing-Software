@@ -207,14 +207,18 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         unwrapApi(window.api.products.list()),
         unwrapApi(window.api.settings.get()),
       ]);
+      const activeCusts = custs.filter((c) => c.isActive);
+      const activeProds = prods.filter((p) => p.isActive);
       setInvoices(invs);
-      setCustomers(custs.filter((c) => c.isActive));
-      setProducts(prods.filter((p) => p.isActive));
+      setCustomers(activeCusts);
+      setProducts(activeProds);
       setSettings(sett);
+      return { custs: activeCusts, prods: activeProds, sett };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load sales data';
       setLoadError(msg);
       toast.error('Failed to load invoices', msg);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -723,9 +727,13 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         }),
       );
       toast.success(finalize ? `Invoice ${saved.invoiceNumber} created` : 'Draft saved');
-      await loadAll();
+      const fresh = await loadAll();
       if (finalize) {
-        resetToFreshBill(customers, products, settings);
+        resetToFreshBill(
+          fresh?.custs ?? customers,
+          fresh?.prods ?? products,
+          fresh?.sett ?? settings,
+        );
         if (printAfterSave) {
           try {
             await unwrapApi(window.api.invoices.print(saved.id));

@@ -88,27 +88,38 @@ export const PaymentsPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUs
     return () => clearTimeout(t);
   }, [loadAll]);
 
-  const loadOpenBillsForCustomer = useCallback(async (idStr: string) => {
-    if (!idStr) {
-      setOpenBills([]);
-      return;
-    }
-    const id = Number(idStr);
-    const invs: SalesInvoiceDTO[] = await unwrapApi(
-      window.api.invoices.list({ customerId: id, status: 'FINALIZED' }),
-    );
-    setOpenBills(
-      invs
-        .filter((i) => i.balancePaise > 0)
-        .map((i) => ({
-          id: i.id,
-          number: i.invoiceNumber,
-          date: i.invoiceDate.slice(0, 10),
-          balancePaise: i.balancePaise,
-          allocStr: '',
-        })),
-    );
-  }, []);
+  const loadOpenBillsForCustomer = useCallback(
+    async (idStr: string) => {
+      if (!idStr) {
+        setOpenBills([]);
+        return;
+      }
+      try {
+        const id = Number(idStr);
+        const invs: SalesInvoiceDTO[] = await unwrapApi(
+          window.api.invoices.list({ customerId: id, status: 'FINALIZED' }),
+        );
+        setOpenBills(
+          invs
+            .filter((i) => i.balancePaise > 0)
+            .map((i) => ({
+              id: i.id,
+              number: i.invoiceNumber,
+              date: i.invoiceDate.slice(0, 10),
+              balancePaise: i.balancePaise,
+              allocStr: '',
+            })),
+        );
+      } catch (err) {
+        setOpenBills([]);
+        toast.error(
+          'Unable to load customer invoices',
+          err instanceof Error ? err.message : undefined,
+        );
+      }
+    },
+    [toast],
+  );
 
   const openModal = (preselectId?: number) => {
     if (customers.length === 0) {
@@ -154,6 +165,13 @@ export const PaymentsPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUs
     }
     if (!partyId || amountPaise <= 0) {
       toast.error('Invalid amount', 'Enter a payment amount greater than ₹0.');
+      return;
+    }
+    if (totalAllocatedPaise > amountPaise) {
+      toast.error(
+        'Allocation exceeds payment',
+        'Allocated invoice total cannot exceed the received payment amount.',
+      );
       return;
     }
     const allocations = openBills
