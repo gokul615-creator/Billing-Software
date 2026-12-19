@@ -10,6 +10,7 @@ import {
 import { formatINR } from '@shared/utils/currency';
 import { formatGstRate } from '@shared/utils/gst';
 import { formatQty } from '@shared/utils/quantity';
+import { buildReportCsvPayload, CsvReportTab, formatReportPeriodLabel } from '@shared/utils/report-csv';
 import { StatusBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -22,14 +23,7 @@ import { Select } from '../components/ui/Select';
 import { useToast } from '../hooks/useToast';
 import { formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
 
-type ReportTab =
-  | 'dailySales'
-  | 'monthlySales'
-  | 'purchases'
-  | 'currentStock'
-  | 'lowStock'
-  | 'customerOutstanding'
-  | 'gst';
+type ReportTab = CsvReportTab;
 
 function defaultMonthRange() {
   const now = new Date();
@@ -39,12 +33,8 @@ function defaultMonthRange() {
 }
 
 function formatReportPeriod(period: string, tab: ReportTab): string {
-  if (tab === 'dailySales') {
-    return formatDateDDMMYYYY(period);
-  }
-  const monthMatch = /^(\d{4})-(\d{2})$/.exec(period.trim());
-  if (monthMatch) {
-    return `${monthMatch[2]}/${monthMatch[1]}`;
+  if (tab === 'dailySales' || tab === 'monthlySales') {
+    return formatReportPeriodLabel(period, tab);
   }
   return period;
 }
@@ -111,93 +101,14 @@ export const ReportsPage: React.FC = () => {
   const handleExportCsv = async () => {
     try {
       const defaultFileName = `garuda-packs-${tab}-${toDate}.csv`;
-      let headers: string[] = [];
-      let rows: Array<Array<string | number>> = [];
-
-      if ((tab === 'dailySales' || tab === 'monthlySales') && salesReport) {
-        headers = [
-          'Period',
-          'Invoices',
-          'Retail (INR)',
-          'Wholesale (INR)',
-          'Taxable (INR)',
-          'GST (INR)',
-          'Total (INR)',
-        ];
-        rows = salesReport.periodBreakdown.map((r) => [
-          formatReportPeriod(r.period, tab),
-          r.invoiceCount,
-          formatINR(r.retailTotalPaise),
-          formatINR(r.wholesaleTotalPaise),
-          formatINR(r.taxablePaise),
-          formatINR(r.taxPaise),
-          formatINR(r.grandTotalPaise),
-        ]);
-      } else if (tab === 'purchases' && purchaseReport) {
-        headers = [
-          'Purchase #',
-          'Date',
-          'Taxable (INR)',
-          'GST (INR)',
-          'Total (INR)',
-          'Balance (INR)',
-        ];
-        rows = purchaseReport.purchases.map((p) => [
-          p.purchaseNumber,
-          formatDateDDMMYYYY(p.purchaseDate),
-          formatINR(p.taxablePaise),
-          formatINR(p.totalTaxPaise),
-          formatINR(p.grandTotalPaise),
-          formatINR(p.balancePaise),
-        ]);
-      } else if (tab === 'currentStock' && stockReport) {
-        headers = ['Code', 'Product', 'Category', 'Available Qty', 'Unit', 'Min Stock', 'Status'];
-        rows = stockReport.items.map((item) => [
-          item.sku,
-          item.name,
-          item.categoryName,
-          formatQty(item.stockMilli),
-          item.unit,
-          formatQty(item.minStockMilli),
-          item.status,
-        ]);
-      } else if (tab === 'lowStock' && stockReport) {
-        headers = ['Code', 'Product', 'Available Qty', 'Unit', 'Min Stock', 'Status'];
-        rows = lowStockItems.map((item) => [
-          item.sku,
-          item.name,
-          formatQty(item.stockMilli),
-          item.unit,
-          formatQty(item.minStockMilli),
-          item.status,
-        ]);
-      } else if (tab === 'customerOutstanding') {
-        headers = ['Customer', 'Mobile', 'Total Sales (INR)', 'Paid (INR)', 'Outstanding (INR)'];
-        rows = customers.map((c) => [
-          c.name,
-          c.phone,
-          formatINR(c.totalSalesPaise),
-          formatINR(c.totalPaidPaise),
-          formatINR(c.outstandingPaise),
-        ]);
-      } else if (tab === 'gst' && gstReport) {
-        headers = [
-          'GST Rate',
-          'Taxable Value (INR)',
-          'CGST (INR)',
-          'SGST (INR)',
-          'IGST (INR)',
-          'Total GST (INR)',
-        ];
-        rows = gstReport.rateWiseOutward.map((r) => [
-          formatGstRate(r.gstBps),
-          formatINR(r.taxablePaise),
-          formatINR(r.cgstPaise),
-          formatINR(r.sgstPaise),
-          formatINR(r.igstPaise),
-          formatINR(r.totalTaxPaise),
-        ]);
-      }
+      const { headers, rows } = buildReportCsvPayload({
+        tab,
+        salesReport,
+        purchaseReport,
+        stockReport,
+        gstReport,
+        customers,
+      });
 
       if (headers.length === 0) return;
       const res = await unwrapApi(

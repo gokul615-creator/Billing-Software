@@ -7,6 +7,7 @@ import {
   SalesReportDTO,
   StockReportDTO,
 } from '../../shared/types/api';
+import { buildCsvContent } from '../../shared/utils/csv';
 import { formatIstPeriodKey } from '../../shared/utils/ist-date';
 import { invoiceService } from './invoice.service';
 import { productService } from './product.service';
@@ -14,14 +15,6 @@ import { purchaseService } from './purchase.service';
 
 function formatPeriodKey(iso: string, groupBy: 'DAY' | 'MONTH' | 'YEAR'): string {
   return formatIstPeriodKey(iso, groupBy);
-}
-
-function escapeCsvCell(val: string | number): string {
-  const s = String(val);
-  if (/[",\n\r]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
 }
 
 export const reportService = {
@@ -357,12 +350,9 @@ export const reportService = {
       return { filePath: null };
     }
 
-    const lines = [
-      input.headers.map(escapeCsvCell).join(','),
-      ...input.rows.map((r) => r.map(escapeCsvCell).join(',')),
-    ];
-    // Prepend UTF-8 BOM so Microsoft Excel renders ₹ symbol cleanly
-    fs.writeFileSync(result.filePath, '\uFEFF' + lines.join('\r\n'), 'utf8');
+    const csvText = buildCsvContent(input.headers, input.rows);
+    // Written as UTF-8 with BOM so Microsoft Excel opens Tamil text and symbols cleanly
+    fs.writeFileSync(result.filePath, csvText, 'utf8');
     return { filePath: result.filePath };
   },
 };
