@@ -109,6 +109,20 @@ export const settingsService = {
         stateName: resolvedStateName,
       },
     });
+    await db.customer.updateMany({
+      where: {
+        defaultPriceType: 'RETAIL',
+        gstin: '',
+        OR: [
+          { name: 'Walk-in Retail Customer' },
+          { name: 'Walk-in / Retail' },
+        ],
+      },
+      data: {
+        stateCode: updated.stateCode,
+        stateName: updated.stateName,
+      },
+    });
     return mapSettings(updated);
   },
 };

@@ -303,6 +303,10 @@ export const customerService = {
 
   async ensureWalkInRetail(actor?: { id: number; name: string }): Promise<CustomerDTO> {
     const db = getDb();
+    const settings = await db.businessSettings.findUnique({ where: { id: 1 } });
+    const stateCode = settings?.stateCode || '33';
+    const stateName = settings?.stateName || getStateNameByCode(stateCode) || 'Tamil Nadu';
+
     const existing = await db.customer.findFirst({
       where: {
         isActive: true,
@@ -317,12 +321,15 @@ export const customerService = {
       orderBy: { id: 'asc' },
     });
     if (existing) {
+      if (existing.stateCode !== stateCode || existing.stateName !== stateName) {
+        await db.customer.update({
+          where: { id: existing.id },
+          data: { stateCode, stateName },
+        });
+      }
       return this.getById(existing.id);
     }
 
-    const settings = await db.businessSettings.findUnique({ where: { id: 1 } });
-    const stateCode = settings?.stateCode || '33';
-    const stateName = settings?.stateName || getStateNameByCode(stateCode) || 'Tamil Nadu';
     const created = await db.customer.create({
       data: {
         name: 'Walk-in Retail Customer',

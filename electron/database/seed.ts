@@ -104,19 +104,22 @@ export async function ensureDefaultSeedData(prisma: PrismaClient): Promise<void>
   if (hasCustomerDualCol) {
     const existingCustomerCount = await prisma.customer.count();
     if (existingCustomerCount === 0) {
+      const bizSettings = await prisma.businessSettings.findUnique({ where: { id: 1 } });
+      const walkInStateCode = bizSettings?.stateCode || '33';
+      const walkInStateName = bizSettings?.stateName || 'Tamil Nadu';
       await prisma.customer.create({
         data: {
           name: 'Walk-in Retail Customer',
           phone: '',
           gstin: '',
-          stateName: 'Tamil Nadu',
-          stateCode: '33',
+          stateName: walkInStateName,
+          stateCode: walkInStateCode,
           defaultPriceType: 'RETAIL',
           notes: 'Default walk-in retail billing customer (no GSTIN required).',
           isActive: true,
         },
       });
-      logger.info('Seeded default Walk-in Retail customer');
+      logger.info('Seeded default Walk-in Retail customer', { stateCode: walkInStateCode });
     }
   }
 }
