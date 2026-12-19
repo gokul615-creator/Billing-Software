@@ -11,6 +11,7 @@ import {
   PriceType,
 } from '../../shared/utils/gst';
 import { formatQty } from '../../shared/utils/quantity';
+import { getIstDayEnd, getIstDayStart } from '../../shared/utils/ist-date';
 import { getDb } from '../database/client';
 import { AppServiceError } from '../ipc/utils';
 
@@ -111,8 +112,8 @@ export const invoiceService = {
         ...(filter?.fromDate || filter?.toDate
           ? {
               invoiceDate: {
-                ...(filter.fromDate ? { gte: new Date(`${filter.fromDate.slice(0, 10)}T00:00:00.000Z`) } : {}),
-                ...(filter.toDate ? { lte: new Date(`${filter.toDate.slice(0, 10)}T23:59:59.999Z`) } : {}),
+                ...(filter.fromDate ? { gte: getIstDayStart(filter.fromDate) } : {}),
+                ...(filter.toDate ? { lte: getIstDayEnd(filter.toDate) } : {}),
               },
             }
           : {}),

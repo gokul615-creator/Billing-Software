@@ -262,8 +262,8 @@ export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: Business
       border-top: 2px solid #3F5125;
       border-bottom: 2px solid #3F5125;
       font-weight: 800;
-      font-size: 14px;
-      padding: 7px 8px;
+      font-size: 16px;
+      padding: 8px 9px;
       color: #1F271D;
     }
     .footer {

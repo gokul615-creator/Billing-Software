@@ -7,7 +7,7 @@ import {
   SalesReportDTO,
   StockReportDTO,
 } from '@shared/types/api';
-import { formatINR, paiseToDecimalString } from '@shared/utils/currency';
+import { formatINR } from '@shared/utils/currency';
 import { formatGstRate } from '@shared/utils/gst';
 import { formatQty } from '@shared/utils/quantity';
 import { StatusBadge } from '../components/ui/Badge';
@@ -127,11 +127,11 @@ export const ReportsPage: React.FC = () => {
         rows = salesReport.periodBreakdown.map((r) => [
           formatReportPeriod(r.period, tab),
           r.invoiceCount,
-          paiseToDecimalString(r.retailTotalPaise),
-          paiseToDecimalString(r.wholesaleTotalPaise),
-          paiseToDecimalString(r.taxablePaise),
-          paiseToDecimalString(r.taxPaise),
-          paiseToDecimalString(r.grandTotalPaise),
+          formatINR(r.retailTotalPaise),
+          formatINR(r.wholesaleTotalPaise),
+          formatINR(r.taxablePaise),
+          formatINR(r.taxPaise),
+          formatINR(r.grandTotalPaise),
         ]);
       } else if (tab === 'purchases' && purchaseReport) {
         headers = [
@@ -145,10 +145,10 @@ export const ReportsPage: React.FC = () => {
         rows = purchaseReport.purchases.map((p) => [
           p.purchaseNumber,
           formatDateDDMMYYYY(p.purchaseDate),
-          paiseToDecimalString(p.taxablePaise),
-          paiseToDecimalString(p.totalTaxPaise),
-          paiseToDecimalString(p.grandTotalPaise),
-          paiseToDecimalString(p.balancePaise),
+          formatINR(p.taxablePaise),
+          formatINR(p.totalTaxPaise),
+          formatINR(p.grandTotalPaise),
+          formatINR(p.balancePaise),
         ]);
       } else if (tab === 'currentStock' && stockReport) {
         headers = ['Code', 'Product', 'Category', 'Available Qty', 'Unit', 'Min Stock', 'Status'];
@@ -176,9 +176,9 @@ export const ReportsPage: React.FC = () => {
         rows = customers.map((c) => [
           c.name,
           c.phone,
-          paiseToDecimalString(c.totalSalesPaise),
-          paiseToDecimalString(c.totalPaidPaise),
-          paiseToDecimalString(c.outstandingPaise),
+          formatINR(c.totalSalesPaise),
+          formatINR(c.totalPaidPaise),
+          formatINR(c.outstandingPaise),
         ]);
       } else if (tab === 'gst' && gstReport) {
         headers = [
@@ -191,11 +191,11 @@ export const ReportsPage: React.FC = () => {
         ];
         rows = gstReport.rateWiseOutward.map((r) => [
           formatGstRate(r.gstBps),
-          paiseToDecimalString(r.taxablePaise),
-          paiseToDecimalString(r.cgstPaise),
-          paiseToDecimalString(r.sgstPaise),
-          paiseToDecimalString(r.igstPaise),
-          paiseToDecimalString(r.totalTaxPaise),
+          formatINR(r.taxablePaise),
+          formatINR(r.cgstPaise),
+          formatINR(r.sgstPaise),
+          formatINR(r.igstPaise),
+          formatINR(r.totalTaxPaise),
         ]);
       }
 

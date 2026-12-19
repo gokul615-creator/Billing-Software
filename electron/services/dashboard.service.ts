@@ -1,5 +1,6 @@
 import { DashboardSummaryDTO } from '../../shared/types/api';
 import { toPaiseNumber } from '../../shared/utils/currency';
+import { getIstCalendarDate, getIstDayEnd, getIstDayStart } from '../../shared/utils/ist-date';
 import { getDb } from '../database/client';
 import { customerService } from './customer.service';
 import { invoiceService } from './invoice.service';
@@ -9,13 +10,9 @@ export const dashboardService = {
   async getSummary(): Promise<DashboardSummaryDTO> {
     const db = getDb();
 
-    const now = new Date();
-    const startOfToday = new Date(
-      Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0),
-    );
-    const endOfToday = new Date(
-      Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999),
-    );
+    const todayIst = getIstCalendarDate();
+    const startOfToday = getIstDayStart(todayIst);
+    const endOfToday = getIstDayEnd(todayIst);
 
     const [todaySalesAgg, allProducts, customers, recentInvoices] = await Promise.all([
       db.salesInvoice.aggregate({

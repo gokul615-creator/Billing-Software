@@ -7,6 +7,7 @@ import {
   determineSupplyType,
   formatDocumentNumber,
 } from '../../shared/utils/gst';
+import { getIstDayEnd, getIstDayStart } from '../../shared/utils/ist-date';
 import { getDb } from '../database/client';
 import { AppServiceError } from '../ipc/utils';
 
@@ -93,8 +94,8 @@ export const purchaseService = {
         ...(filter?.fromDate || filter?.toDate
           ? {
               purchaseDate: {
-                ...(filter.fromDate ? { gte: new Date(`${filter.fromDate.slice(0, 10)}T00:00:00.000Z`) } : {}),
-                ...(filter.toDate ? { lte: new Date(`${filter.toDate.slice(0, 10)}T23:59:59.999Z`) } : {}),
+                ...(filter.fromDate ? { gte: getIstDayStart(filter.fromDate) } : {}),
+                ...(filter.toDate ? { lte: getIstDayEnd(filter.toDate) } : {}),
               },
             }
           : {}),

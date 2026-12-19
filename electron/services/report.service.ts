@@ -7,14 +7,13 @@ import {
   SalesReportDTO,
   StockReportDTO,
 } from '../../shared/types/api';
+import { formatIstPeriodKey } from '../../shared/utils/ist-date';
 import { invoiceService } from './invoice.service';
 import { productService } from './product.service';
 import { purchaseService } from './purchase.service';
 
 function formatPeriodKey(iso: string, groupBy: 'DAY' | 'MONTH' | 'YEAR'): string {
-  if (groupBy === 'YEAR') return iso.slice(0, 4);
-  if (groupBy === 'MONTH') return iso.slice(0, 7);
-  return iso.slice(0, 10);
+  return formatIstPeriodKey(iso, groupBy);
 }
 
 function escapeCsvCell(val: string | number): string {
