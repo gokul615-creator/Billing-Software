@@ -11,6 +11,7 @@ interface ConfirmDialogProps {
   title: string;
   message: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   variant?: 'danger' | 'primary';
   requireReason?: boolean;
   reasonLabel?: string;
@@ -24,6 +25,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   title,
   message,
   confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
   variant = 'danger',
   requireReason = false,
   reasonLabel = 'Reason',
@@ -66,7 +68,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={loading}>
-            Cancel
+            {cancelLabel}
           </Button>
           <Button variant={variant} onClick={handleConfirm} loading={loading}>
             {confirmLabel}

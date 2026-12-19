@@ -7,7 +7,9 @@ import {
   Plus,
   Printer,
   Receipt,
+  RotateCcw,
   Save,
+  Store,
   Trash2,
   UserPlus,
 } from 'lucide-react';
@@ -36,6 +38,8 @@ import {
   calculateLinesWithExtraDiscount,
   determineSupplyType,
   formatGstRate,
+  GstMode,
+  PriceType,
   SupplyType,
 } from '@shared/utils/gst';
 import { formatQty, milliToQty, qtyToMilli } from '@shared/utils/quantity';
@@ -63,7 +67,19 @@ interface InvoiceLineDraft {
   unitPriceStr: string;
   discountPctStr: string;
   gstBps: number;
+  gstMode: GstMode;
+  isPriceOverridden: boolean;
+  priceSetByAdmin?: boolean;
 }
+
+const getListPricePaise = (prod: ProductDTO, pType: PriceType): number | null =>
+  pType === 'RETAIL' ? prod.retailPricePaise : prod.wholesalePricePaise;
+
+const getListGstMode = (prod: ProductDTO, pType: PriceType): GstMode =>
+  pType === 'RETAIL' ? prod.retailGstMode : prod.wholesaleGstMode;
+
+const formatPriceTypeLabel = (pType: PriceType): string =>
+  pType === 'RETAIL' ? 'Retail' : 'Wholesale';
 
 type BillPaymentChoice = 'PAID' | 'PARTIAL' | 'UNPAID';
 type BillingView = 'workbench' | 'history';
@@ -91,12 +107,14 @@ export const BillingPage: React.FC<BillingPageProps> = ({
   onConsumedOpenNew,
 }) => {
   const canApplyDiscount = hasPermission(currentUser.role, 'billing.applyDiscount');
+  const isAdminUser = hasPermission(currentUser.role, 'settings.manage');
   const toast = useToast();
 
   const [invoices, setInvoices] = useState<SalesInvoiceDTO[]>([]);
   const [customers, setCustomers] = useState<CustomerDTO[]>([]);
   const [products, setProducts] = useState<ProductDTO[]>([]);
   const [settings, setSettings] = useState<BusinessSettingsDTO | null>(null);
+  const canOverridePrice = isAdminUser || Boolean(settings?.allowEmployeePriceOverride);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -107,12 +125,18 @@ export const BillingPage: React.FC<BillingPageProps> = ({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('');
+  const [priceTypeFilter, setPriceTypeFilter] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
 
   // Workbench / Bill Creator persistent state
   const [editingDraftId, setEditingDraftId] = useState<number | undefined>(undefined);
   const [isDirtyBill, setIsDirtyBill] = useState(false);
+  const [priceType, setPriceType] = useState<PriceType>('WHOLESALE');
+  const [pendingCustomerPricePrompt, setPendingCustomerPricePrompt] = useState<{
+    customerName: string;
+    nextPriceType: PriceType;
+  } | null>(null);
   const [customerId, setCustomerId] = useState('');
   const [customerSearch, setCustomerSearch] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(() => formatLocalDateInput());
@@ -146,6 +170,8 @@ export const BillingPage: React.FC<BillingPageProps> = ({
   const [quickCustAddress, setQuickCustAddress] = useState('');
   const [quickCustGstin, setQuickCustGstin] = useState('');
   const [quickCustStateCode, setQuickCustStateCode] = useState('33');
+  const [quickCustDefaultPriceType, setQuickCustDefaultPriceType] =
+    useState<PriceType>('WHOLESALE');
   const [quickCustOpeningStr, setQuickCustOpeningStr] = useState('0');
   const [quickCustError, setQuickCustError] = useState<string | null>(null);
   const [quickCustSaving, setQuickCustSaving] = useState(false);
@@ -168,6 +194,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
               | 'PARTIAL'
               | 'PAID'
               | undefined,
+            priceType: (priceTypeFilter || undefined) as PriceType | undefined,
             fromDate: fromDate || undefined,
             toDate: toDate || undefined,
           }),
@@ -187,7 +214,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [search, statusFilter, paymentFilter, fromDate, toDate, toast]);
+  }, [search, statusFilter, paymentFilter, priceTypeFilter, fromDate, toDate, toast]);
 
   useEffect(() => {
     const t = setTimeout(loadAll, 150);
@@ -207,9 +234,20 @@ export const BillingPage: React.FC<BillingPageProps> = ({
   const resetToFreshBill = useCallback(
     (custList = customers, prodList = products, sett = settings) => {
       const firstCust = custList[0];
-      const firstProd = prodList.find((p) => p.stockMilli > 0) ?? prodList[0];
+      const initPriceType: PriceType = firstCust?.defaultPriceType ?? 'WHOLESALE';
+      const firstProd =
+        prodList.find((p) => {
+          const lp = getListPricePaise(p, initPriceType);
+          return p.stockMilli > 0 && lp !== null && lp > 0;
+        }) ??
+        prodList.find((p) => {
+          const lp = getListPricePaise(p, initPriceType);
+          return lp !== null && lp > 0;
+        });
       setEditingDraftId(undefined);
       setIsDirtyBill(false);
+      setPriceType(initPriceType);
+      setPendingCustomerPricePrompt(null);
       setCustomerId(firstCust ? String(firstCust.id) : '');
       setCustomerSearch('');
       setInvoiceDate(formatLocalDateInput());
@@ -223,9 +261,12 @@ export const BillingPage: React.FC<BillingPageProps> = ({
               {
                 productId: firstProd.id,
                 qtyStr: '1',
-                unitPriceStr: paiseToDecimalString(firstProd.sellingPricePaise),
+                unitPriceStr: paiseToDecimalString(getListPricePaise(firstProd, initPriceType) ?? 0),
                 discountPctStr: '0',
                 gstBps: firstProd.gstBps,
+                gstMode: getListGstMode(firstProd, initPriceType),
+                isPriceOverridden: false,
+                priceSetByAdmin: false,
               },
             ]
           : [],
@@ -284,6 +325,8 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     initializedBillRef.current = true;
     setEditingDraftId(inv.id);
     setIsDirtyBill(true);
+    setPriceType(inv.priceType ?? 'WHOLESALE');
+    setPendingCustomerPricePrompt(null);
     setCustomerId(String(inv.customerId));
     setCustomerSearch('');
     setInvoiceDate(inv.invoiceDate.slice(0, 10));
@@ -298,15 +341,92 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         unitPriceStr: paiseToDecimalString(item.unitPricePaise),
         discountPctStr: canApplyDiscount ? String(item.discountBps / 100) : '0',
         gstBps: item.gstBps,
+        gstMode: item.gstModeSnapshot ?? 'EXCLUSIVE',
+        isPriceOverridden: item.isPriceOverridden,
+        priceSetByAdmin: !canOverridePrice && item.isPriceOverridden,
       })),
     );
     setProductSearch('');
     setHighlightedProductIdx(0);
-    setExtraDiscountStr('0');
+    setExtraDiscountStr(
+      canApplyDiscount && inv.discountPaise > 0 ? paiseToDecimalString(inv.discountPaise) : '0',
+    );
     setNotes(inv.notes);
     setPaymentChoice('UNPAID');
     setPayAmountStr('');
     setActiveView('workbench');
+  };
+
+  const applyPriceTypeSwitch = useCallback(
+    (nextType: PriceType, silent = false) => {
+      let rePricedCount = 0;
+      let missingCount = 0;
+
+      setPriceType(nextType);
+      setLines((prev) =>
+        prev.map((row) => {
+          if (row.isPriceOverridden) {
+            return row;
+          }
+          const prod = productMap.get(row.productId);
+          if (!prod) return row;
+          const nextMode = getListGstMode(prod, nextType);
+          const listPrice = getListPricePaise(prod, nextType);
+          if (listPrice !== null && listPrice > 0) {
+            rePricedCount += 1;
+            return {
+              ...row,
+              unitPriceStr: paiseToDecimalString(listPrice),
+              gstMode: nextMode,
+              isPriceOverridden: false,
+              priceSetByAdmin: false,
+            };
+          }
+          missingCount += 1;
+          return {
+            ...row,
+            unitPriceStr: '',
+            gstMode: nextMode,
+            isPriceOverridden: false,
+            priceSetByAdmin: false,
+          };
+        }),
+      );
+
+      if (!silent) {
+        const label = formatPriceTypeLabel(nextType);
+        if (rePricedCount > 0 && missingCount === 0) {
+          toast.info(
+            `${rePricedCount} line${rePricedCount === 1 ? '' : 's'} re-priced to ${label}`,
+          );
+        } else if (missingCount > 0) {
+          toast.error(
+            `Missing ${label} price on ${missingCount} item${missingCount === 1 ? '' : 's'}`,
+            `Set the ${label} price in Products or remove blocked lines before saving.`,
+          );
+        } else if (lines.length > 0) {
+          toast.info(`Switched to ${label}`, 'Manual price overrides were preserved.');
+        }
+      }
+    },
+    [productMap, lines.length, toast],
+  );
+
+  const applyCustomerSelection = (cust: CustomerDTO) => {
+    setCustomerId(String(cust.id));
+    setIsDirtyBill(true);
+    setSupplyTypeOverride(determineSupplyType(settings?.stateCode, cust.stateCode));
+    const custPriceType = cust.defaultPriceType ?? 'WHOLESALE';
+    if (custPriceType !== priceType) {
+      if (lines.length > 0) {
+        setPendingCustomerPricePrompt({
+          customerName: cust.name,
+          nextPriceType: custPriceType,
+        });
+      } else {
+        applyPriceTypeSwitch(custPriceType, true);
+      }
+    }
   };
 
   const handleCustomerChange = (newId: string) => {
@@ -314,7 +434,22 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     setIsDirtyBill(true);
     const cust = customers.find((c) => c.id === Number(newId));
     if (cust) {
-      setSupplyTypeOverride(determineSupplyType(settings?.stateCode, cust.stateCode));
+      applyCustomerSelection(cust);
+    }
+  };
+
+  const handleSelectWalkInRetail = async () => {
+    try {
+      const walkIn = await unwrapApi(window.api.customers.ensureWalkInRetail());
+      setCustomers((prev) =>
+        prev.some((c) => c.id === walkIn.id)
+          ? prev.map((c) => (c.id === walkIn.id ? walkIn : c))
+          : [walkIn, ...prev],
+      );
+      setCustomerSearch('');
+      applyCustomerSelection(walkIn);
+    } catch (err) {
+      toast.error('Walk-in customer unavailable', err instanceof Error ? err.message : undefined);
     }
   };
 
@@ -325,6 +460,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       discountBps: canApplyDiscount ? Math.round((Number(l.discountPctStr) || 0) * 100) : 0,
       gstBps: l.gstBps,
       supplyType: supplyTypeOverride,
+      gstMode: l.gstMode,
     })),
     canApplyDiscount ? rupeesToPaise(extraDiscountStr || '0') : 0,
   );
@@ -353,19 +489,31 @@ export const BillingPage: React.FC<BillingPageProps> = ({
   }, [productSearch]);
 
   const addProductLine = (prod: ProductDTO) => {
+    const listPrice = getListPricePaise(prod, priceType);
+    const gstMode = getListGstMode(prod, priceType);
+    const priceLabel = formatPriceTypeLabel(priceType);
     setLines((prev) => [
       ...prev,
       {
         productId: prod.id,
         qtyStr: '1',
-        unitPriceStr: paiseToDecimalString(prod.sellingPricePaise),
+        unitPriceStr: listPrice !== null && listPrice > 0 ? paiseToDecimalString(listPrice) : '',
         discountPctStr: '0',
         gstBps: prod.gstBps,
+        gstMode,
+        isPriceOverridden: false,
+        priceSetByAdmin: false,
       },
     ]);
     setIsDirtyBill(true);
     setProductSearch('');
     setHighlightedProductIdx(0);
+    if (listPrice === null || listPrice <= 0) {
+      toast.error(
+        `Missing ${priceLabel} price`,
+        `${prod.name} does not have a ${priceLabel} price set yet. Set it in Products before saving.`,
+      );
+    }
   };
 
   // Prevent accidental Enter submission anywhere in the Bill Workbench
@@ -399,6 +547,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
   const openQuickCustomerModal = () => {
     setQuickCustError(null);
     setQuickCustStateCode(settings?.stateCode || '33');
+    setQuickCustDefaultPriceType(priceType);
     setQuickCustOpen(true);
   };
 
@@ -447,22 +596,22 @@ export const BillingPage: React.FC<BillingPageProps> = ({
           stateName,
           stateCode: quickCustStateCode,
           pincode: '',
+          defaultPriceType: quickCustDefaultPriceType,
           openingBalancePaise: rupeesToPaise(quickCustOpeningStr || '0'),
           creditLimitPaise: null,
           notes: '',
         }),
       );
       setCustomers((prev) => [created, ...prev]);
-      setCustomerId(String(created.id));
       setCustomerSearch('');
-      setIsDirtyBill(true);
-      setSupplyTypeOverride(determineSupplyType(settings?.stateCode, created.stateCode));
+      applyCustomerSelection(created);
       setQuickCustOpen(false);
       setQuickCustName('');
       setQuickCustPhone('');
       setQuickCustEmail('');
       setQuickCustAddress('');
       setQuickCustGstin('');
+      setQuickCustDefaultPriceType(priceType);
       setQuickCustOpeningStr('0');
       setQuickCustError(null);
       toast.success('Customer added & selected', `${created.name} is now selected on this bill.`);
@@ -501,6 +650,26 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       return;
     }
 
+    const priceLabel = formatPriceTypeLabel(priceType);
+    const missingLine = lines.find((l) => {
+      const prod = productMap.get(l.productId);
+      const listPrice = prod ? getListPricePaise(prod, priceType) : null;
+      const missingList = listPrice === null || listPrice <= 0;
+      const enteredPaise = rupeesToPaise(l.unitPriceStr || '0');
+      if (l.isPriceOverridden) {
+        return enteredPaise <= 0 || (!canOverridePrice && !l.priceSetByAdmin);
+      }
+      return missingList || enteredPaise <= 0;
+    });
+    if (missingLine) {
+      const missingProd = productMap.get(missingLine.productId);
+      toast.error(
+        `Missing ${priceLabel} price`,
+        `${missingProd?.name ?? 'Selected product'} has no ${priceLabel} price set. Set its ${priceLabel} price in Products or remove that line.`,
+      );
+      return;
+    }
+
     if (finalize && paymentChoice === 'PARTIAL' && effectivePaidPaise <= 0) {
       toast.error('Enter partial amount', 'Enter the amount received or switch to Credit (Unpaid).');
       return;
@@ -514,6 +683,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
           customerId: Number(customerId),
           invoiceDate,
           dueDate: dueDate || null,
+          priceType,
           supplyType: supplyTypeOverride,
           finalize,
           extraDiscountPaise: canApplyDiscount ? rupeesToPaise(extraDiscountStr || '0') : 0,
@@ -523,6 +693,8 @@ export const BillingPage: React.FC<BillingPageProps> = ({
             productId: l.productId,
             qtyMilli: qtyToMilli(l.qtyStr || '0'),
             unitPricePaise: rupeesToPaise(l.unitPriceStr || '0'),
+            gstMode: l.gstMode,
+            isPriceOverridden: l.isPriceOverridden,
             discountBps: canApplyDiscount ? Math.round((Number(l.discountPctStr) || 0) * 100) : 0,
             discountPaise: 0,
             gstBps: l.gstBps,
@@ -655,6 +827,40 @@ export const BillingPage: React.FC<BillingPageProps> = ({
               {/* Customer, Dates & Product Search Card */}
               <Card className="p-4">
                 <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-olive-border bg-olive-pale/70 px-3 py-2">
+                    <div className="flex items-center gap-3">
+                      <span className="text-[12px] font-semibold uppercase tracking-wide text-olive-dark">
+                        Price List
+                      </span>
+                      <SegmentedControl
+                        ariaLabel="Bill price list"
+                        value={priceType}
+                        onChange={(val) => {
+                          if (val !== priceType) {
+                            setIsDirtyBill(true);
+                            applyPriceTypeSwitch(val);
+                          }
+                        }}
+                        options={[
+                          { value: 'RETAIL', label: 'Retail' },
+                          { value: 'WHOLESALE', label: 'Wholesale' },
+                        ]}
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      icon={
+                        <Store strokeWidth={1.75} className="h-[16px] w-[16px] text-olive-primary" />
+                      }
+                      onClick={() => void handleSelectWalkInRetail()}
+                      title="Pick Walk-in Retail Customer (Intra-State, no GSTIN needed)"
+                    >
+                      Walk-in / Retail
+                    </Button>
+                  </div>
+
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
                     <div className="md:col-span-3">
                       <SearchInput
@@ -682,7 +888,8 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                           </option>
                           {filteredCustomersForSelect.map((c) => (
                             <option key={c.id} value={c.id}>
-                              {c.name} {c.phone ? `• ${c.phone}` : ''}
+                              {c.name} [{c.defaultPriceType === 'RETAIL' ? 'Retail' : 'Wholesale'}]
+                              {c.phone ? ` • ${c.phone}` : ''}
                             </option>
                           ))}
                         </Select>
@@ -762,33 +969,47 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                       role="listbox"
                       className="absolute left-0 right-0 top-[54px] z-30 max-h-72 overflow-y-auto rounded-[8px] border border-olive-border bg-white shadow-lg"
                     >
-                      {filteredQuickProducts.map((p, idx) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          role="option"
-                          aria-selected={idx === highlightedProductIdx}
-                          onClick={() => addProductLine(p)}
-                          className={`flex w-full items-center justify-between border-b border-olive-border/70 px-4 py-2.5 text-left text-[14px] last:border-b-0 ${
-                            idx === highlightedProductIdx
-                              ? 'bg-olive-pale text-olive-ink'
-                              : 'hover:bg-olive-pale/60'
-                          }`}
-                        >
-                          <div className="min-w-0 pr-4">
-                            <span className="font-semibold text-olive-ink">{p.name}</span>
-                            <span className="ml-2 font-mono text-[12px] text-olive-muted">{p.sku}</span>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-4 tabular-nums">
-                            <span className="text-[12px] text-olive-muted">
-                              Stock: {formatQty(p.stockMilli, p.unit)}
-                            </span>
-                            <span className="font-semibold text-olive-primary">
-                              {formatINR(p.sellingPricePaise)} / {p.unit}
-                            </span>
-                          </div>
-                        </button>
-                      ))}
+                      {filteredQuickProducts.map((p, idx) => {
+                        const listPrice = getListPricePaise(p, priceType);
+                        const listMode = getListGstMode(p, priceType);
+                        const priceMissing = listPrice === null || listPrice <= 0;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            role="option"
+                            aria-selected={idx === highlightedProductIdx}
+                            onClick={() => addProductLine(p)}
+                            className={`flex w-full items-center justify-between border-b border-olive-border/70 px-4 py-2.5 text-left text-[14px] last:border-b-0 ${
+                              idx === highlightedProductIdx
+                                ? 'bg-olive-pale text-olive-ink'
+                                : 'hover:bg-olive-pale/60'
+                            }`}
+                          >
+                            <div className="min-w-0 pr-4">
+                              <span className="font-semibold text-olive-ink">{p.name}</span>
+                              <span className="ml-2 font-mono text-[12px] text-olive-muted">{p.sku}</span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-4 tabular-nums">
+                              <span className="text-[12px] text-olive-muted">
+                                Stock: {formatQty(p.stockMilli, p.unit)}
+                              </span>
+                              {priceMissing ? (
+                                <span className="text-[12px] font-semibold text-olive-danger">
+                                  No {formatPriceTypeLabel(priceType)} price
+                                </span>
+                              ) : (
+                                <span className="font-semibold text-olive-primary">
+                                  {formatINR(listPrice)} / {p.unit}{' '}
+                                  <span className="text-[11px] font-normal text-olive-muted">
+                                    ({listMode === 'INCLUSIVE' ? 'Incl.' : 'Excl.'})
+                                  </span>
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -803,7 +1024,16 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                     size="sm"
                     icon={<Plus strokeWidth={1.75} className="h-[18px] w-[18px]" />}
                     onClick={() => {
-                      const first = products.find((p) => p.stockMilli > 0) ?? products[0];
+                      const first =
+                        products.find((p) => {
+                          const lp = getListPricePaise(p, priceType);
+                          return p.stockMilli > 0 && lp !== null && lp > 0;
+                        }) ??
+                        products.find((p) => {
+                          const lp = getListPricePaise(p, priceType);
+                          return lp !== null && lp > 0;
+                        }) ??
+                        products[0];
                       if (first) addProductLine(first);
                     }}
                   >
@@ -820,7 +1050,16 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                       <Button
                         variant="secondary"
                         onClick={() => {
-                          const first = products.find((p) => p.stockMilli > 0) ?? products[0];
+                          const first =
+                            products.find((p) => {
+                              const lp = getListPricePaise(p, priceType);
+                              return p.stockMilli > 0 && lp !== null && lp > 0;
+                            }) ??
+                            products.find((p) => {
+                              const lp = getListPricePaise(p, priceType);
+                              return lp !== null && lp > 0;
+                            }) ??
+                            products[0];
                           if (first) addProductLine(first);
                         }}
                       >
@@ -851,13 +1090,20 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                         {lines.map((line, idx) => {
                           const prod = productMap.get(line.productId);
                           const calc = computedLines[idx];
+                          const listPricePaise = prod ? getListPricePaise(prod, priceType) : null;
+                          const listMissing = listPricePaise === null || listPricePaise <= 0;
+                          const linePriceMissingBlocked =
+                            (line.isPriceOverridden && rupeesToPaise(line.unitPriceStr || '0') <= 0) ||
+                            (!line.isPriceOverridden && listMissing);
+                          const priceLabel = formatPriceTypeLabel(priceType);
+                          const rateLockedByPermission = !canOverridePrice;
                           const exceedsStock =
                             !settings?.allowNegativeStock && prod
                               ? qtyToMilli(line.qtyStr || '0') > prod.stockMilli
                               : false;
                           return (
                             <tr key={idx}>
-                              <td className="!px-3 py-2">
+                              <td className="!px-3 py-2 align-top">
                                 <select
                                   aria-label={`Line ${idx + 1} product`}
                                   value={line.productId}
@@ -866,18 +1112,22 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                                     const selected = productMap.get(Number(e.target.value));
                                     setIsDirtyBill(true);
                                     setLines((prev) =>
-                                      prev.map((row, i) =>
-                                        i === idx && selected
-                                          ? {
-                                              ...row,
-                                              productId: selected.id,
-                                              unitPriceStr: paiseToDecimalString(
-                                                selected.sellingPricePaise,
-                                              ),
-                                              gstBps: selected.gstBps,
-                                            }
-                                          : row,
-                                      ),
+                                      prev.map((row, i) => {
+                                        if (i !== idx || !selected) return row;
+                                        const lp = getListPricePaise(selected, priceType);
+                                        return {
+                                          ...row,
+                                          productId: selected.id,
+                                          unitPriceStr:
+                                            lp !== null && lp > 0
+                                              ? paiseToDecimalString(lp)
+                                              : '',
+                                          gstBps: selected.gstBps,
+                                          gstMode: getListGstMode(selected, priceType),
+                                          isPriceOverridden: false,
+                                          priceSetByAdmin: false,
+                                        };
+                                      }),
                                     );
                                   }}
                                   title={
@@ -893,13 +1143,22 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                                     </option>
                                   ))}
                                 </select>
+                                {linePriceMissingBlocked && (
+                                  <p
+                                    role="alert"
+                                    className="mt-1 text-[12px] font-medium text-olive-danger"
+                                  >
+                                    {prod?.name ?? 'Item'} has no {priceLabel} price set. Set it in
+                                    Products before billing on {priceLabel}.
+                                  </p>
+                                )}
                                 {exceedsStock && (
                                   <p className="mt-1 text-[12px] font-medium text-olive-danger">
                                     Only {formatQty(prod?.stockMilli ?? 0, prod?.unit)} available
                                   </p>
                                 )}
                               </td>
-                              <td className="!px-1 py-2">
+                              <td className="!px-1 py-2 align-top">
                                 <input
                                   type="number"
                                   aria-label={`Line ${idx + 1} quantity`}
@@ -918,24 +1177,97 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                                   className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-1.5 text-right text-[14px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
                                 />
                               </td>
-                              <td className="!px-1 py-2">
+                              <td className="!px-1 py-2 align-top">
                                 <input
                                   type="number"
                                   aria-label={`Line ${idx + 1} rate`}
                                   step="0.01"
                                   min="0"
+                                  readOnly={rateLockedByPermission}
+                                  disabled={rateLockedByPermission}
+                                  title={
+                                    rateLockedByPermission
+                                      ? line.priceSetByAdmin
+                                        ? 'Price set by Admin on this draft'
+                                        : 'Line rate override is disabled for Employees'
+                                      : undefined
+                                  }
                                   value={line.unitPriceStr}
                                   onKeyDown={preventEnterSubmit}
                                   onChange={(e) => {
+                                    if (rateLockedByPermission) return;
+                                    const nextVal = e.target.value;
+                                    const nextPaise = rupeesToPaise(nextVal || '0');
+                                    const overridden =
+                                      listPricePaise === null || listPricePaise <= 0
+                                        ? true
+                                        : nextPaise !== listPricePaise;
                                     setIsDirtyBill(true);
                                     setLines((prev) =>
                                       prev.map((row, i) =>
-                                        i === idx ? { ...row, unitPriceStr: e.target.value } : row,
+                                        i === idx
+                                          ? {
+                                              ...row,
+                                              unitPriceStr: nextVal,
+                                              isPriceOverridden: overridden,
+                                              priceSetByAdmin: false,
+                                            }
+                                          : row,
                                       ),
                                     );
                                   }}
-                                  className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-2 text-right text-[14px] tabular-nums text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+                                  className={`h-10 w-full rounded-[8px] border px-2 text-right text-[14px] tabular-nums focus:outline-none focus:ring-2 focus:ring-olive-light ${
+                                    rateLockedByPermission
+                                      ? 'cursor-not-allowed border-olive-border bg-olive-pale/70 text-olive-muted'
+                                      : line.isPriceOverridden
+                                        ? 'border-amber-400 bg-amber-50/40 text-olive-ink focus:border-olive-primary'
+                                        : 'border-olive-border bg-white text-olive-ink focus:border-olive-primary'
+                                  }`}
                                 />
+                                <div className="mt-0.5 flex flex-wrap items-center justify-end gap-1">
+                                  <span className="text-[10px] text-olive-muted">
+                                    {line.gstMode === 'INCLUSIVE' ? 'Incl.' : 'Excl.'}
+                                  </span>
+                                  {line.priceSetByAdmin ? (
+                                    <Badge tone="amber" className="!px-1.5 !py-0 !text-[10px]">
+                                      Price set by Admin
+                                    </Badge>
+                                  ) : line.isPriceOverridden ? (
+                                    <>
+                                      <Badge tone="amber" className="!px-1.5 !py-0 !text-[10px]">
+                                        Manual
+                                      </Badge>
+                                      {canOverridePrice && !listMissing && (
+                                        <button
+                                          type="button"
+                                          title="Reset to list price"
+                                          aria-label={`Reset line ${idx + 1} to list price`}
+                                          onClick={() => {
+                                            setIsDirtyBill(true);
+                                            setLines((prev) =>
+                                              prev.map((row, i) =>
+                                                i === idx && listPricePaise !== null && prod
+                                                  ? {
+                                                      ...row,
+                                                      unitPriceStr:
+                                                        paiseToDecimalString(listPricePaise),
+                                                      gstMode: getListGstMode(prod, priceType),
+                                                      isPriceOverridden: false,
+                                                      priceSetByAdmin: false,
+                                                    }
+                                                  : row,
+                                              ),
+                                            );
+                                          }}
+                                          className="inline-flex items-center gap-0.5 rounded px-1 text-[10px] font-semibold text-olive-primary hover:bg-olive-pale"
+                                        >
+                                          <RotateCcw className="h-3 w-3" />
+                                          Reset
+                                        </button>
+                                      )}
+                                    </>
+                                  ) : null}
+                                </div>
                               </td>
                               {canApplyDiscount && (
                                 <td className="!px-1 py-2">
@@ -1036,9 +1368,14 @@ export const BillingPage: React.FC<BillingPageProps> = ({
             <aside className="w-full shrink-0 lg:sticky lg:top-0 lg:w-[344px] xl:w-[380px]">
               <Card className="flex flex-col overflow-hidden">
                 <div className="flex items-center justify-between border-b border-olive-border px-4 py-2.5">
-                  <h3 className="text-[16px] font-semibold text-olive-ink">
-                    Bill Summary &amp; Payment
-                  </h3>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-[16px] font-semibold text-olive-ink">
+                      Bill Summary &amp; Payment
+                    </h3>
+                    <Badge tone={priceType === 'RETAIL' ? 'green' : 'olive'}>
+                      {formatPriceTypeLabel(priceType)}
+                    </Badge>
+                  </div>
                   {editingDraftId && <Badge tone="slate">Draft #{editingDraftId}</Badge>}
                 </div>
 
@@ -1051,6 +1388,18 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                         {formatINR(docTotals.subtotalPaise)}
                       </span>
                     </div>
+                    {docTotals.inclusiveSubtotalPaise > 0 && (
+                      <div className="flex justify-between text-[11px] text-olive-muted">
+                        <span>
+                          {docTotals.exclusiveSubtotalPaise > 0
+                            ? 'Mixed (Incl. + Excl. GST)'
+                            : 'Includes GST (extracted)'}
+                        </span>
+                        <span className="tabular-nums">
+                          {formatINR(docTotals.inclusiveSubtotalPaise)} incl.
+                        </span>
+                      </div>
+                    )}
 
                     {canApplyDiscount && (
                       <div className="flex items-center justify-between gap-2">
@@ -1280,6 +1629,16 @@ export const BillingPage: React.FC<BillingPageProps> = ({
               className="min-w-[180px] flex-1"
             />
             <select
+              aria-label="Filter by price list"
+              value={priceTypeFilter}
+              onChange={(e) => setPriceTypeFilter(e.target.value)}
+              className="h-10 rounded-[8px] border border-olive-border bg-white px-3 text-[14px] text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-light"
+            >
+              <option value="">All Price Lists</option>
+              <option value="RETAIL">Retail</option>
+              <option value="WHOLESALE">Wholesale</option>
+            </select>
+            <select
               aria-label="Filter by invoice status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
@@ -1338,6 +1697,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                     <th className="px-3">Invoice #</th>
                     <th className="px-3">Date</th>
                     <th className="px-3">Customer</th>
+                    <th className="px-3">Price List</th>
                     <th className="px-3">Tax</th>
                     <th className="px-3">Status</th>
                     <th className="px-3">Payment</th>
@@ -1360,6 +1720,11 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                         title={inv.customerName}
                       >
                         {inv.customerName}
+                      </td>
+                      <td className="px-3">
+                        <Badge tone={inv.priceType === 'RETAIL' ? 'green' : 'olive'}>
+                          {inv.priceType === 'RETAIL' ? 'Retail' : 'Wholesale'}
+                        </Badge>
                       </td>
                       <td className="whitespace-nowrap px-3 text-[12px] text-olive-muted">
                         {inv.supplyType === 'INTER_STATE' ? 'IGST' : 'CGST/SGST'}
@@ -1536,7 +1901,27 @@ export const BillingPage: React.FC<BillingPageProps> = ({
             placeholder="Street, area, city"
             disabled={quickCustSaving}
           />
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Select
+              label="Default Price Type"
+              value={quickCustDefaultPriceType}
+              onChange={(e) => setQuickCustDefaultPriceType(e.target.value as PriceType)}
+              disabled={quickCustSaving}
+            >
+              <option value="WHOLESALE">Wholesale</option>
+              <option value="RETAIL">Retail</option>
+            </Select>
+            <Input
+              label="Opening Balance (₹)"
+              type="number"
+              step="0.01"
+              min="0"
+              value={quickCustOpeningStr}
+              onChange={(e) => setQuickCustOpeningStr(e.target.value)}
+              disabled={quickCustSaving}
+            />
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Input
               label="GSTIN (Optional)"
               value={quickCustGstin}
@@ -1563,15 +1948,6 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                 </option>
               ))}
             </Select>
-            <Input
-              label="Opening Balance (₹)"
-              type="number"
-              step="0.01"
-              min="0"
-              value={quickCustOpeningStr}
-              onChange={(e) => setQuickCustOpeningStr(e.target.value)}
-              disabled={quickCustSaving}
-            />
           </div>
         </form>
       </Modal>
@@ -1630,6 +2006,9 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                 <p className="font-mono font-semibold text-olive-ink">
                   {previewInvoice.invoiceNumber}
                 </p>
+                <p className="text-[11px] font-semibold text-olive-primary">
+                  Price List: {previewInvoice.priceType === 'RETAIL' ? 'Retail' : 'Wholesale'}
+                </p>
                 <p className="tabular-nums text-olive-muted">
                   Date: {formatDateDDMMYYYY(previewInvoice.invoiceDate)}
                 </p>
@@ -1682,12 +2061,22 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                 {previewInvoice.items.map((item, i) => (
                   <tr key={item.id}>
                     <td>{i + 1}</td>
-                    <td className="font-medium text-olive-ink">{item.productName}</td>
+                    <td className="font-medium text-olive-ink">
+                      {item.productName}
+                      {item.isPriceOverridden && (
+                        <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Manual
+                        </span>
+                      )}
+                    </td>
                     <td className="text-right tabular-nums">
                       {formatQty(item.qtyMilli, item.unit)}
                     </td>
                     <td className="text-right tabular-nums">
-                      {formatINR(item.unitPricePaise)}
+                      {formatINR(item.unitPricePaise)}{' '}
+                      <span className="text-[10px] text-olive-muted">
+                        ({item.gstModeSnapshot === 'INCLUSIVE' ? 'Incl.' : 'Excl.'})
+                      </span>
                     </td>
                     <td className="text-right tabular-nums">
                       {formatINR(item.taxablePaise)}
@@ -1725,6 +2114,34 @@ export const BillingPage: React.FC<BillingPageProps> = ({
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={!!pendingCustomerPricePrompt}
+        onClose={() => setPendingCustomerPricePrompt(null)}
+        onConfirm={() => {
+          if (pendingCustomerPricePrompt) {
+            applyPriceTypeSwitch(pendingCustomerPricePrompt.nextPriceType);
+            setPendingCustomerPricePrompt(null);
+          }
+        }}
+        title={
+          pendingCustomerPricePrompt
+            ? `Switch to ${formatPriceTypeLabel(pendingCustomerPricePrompt.nextPriceType)} Price List?`
+            : 'Switch Price List?'
+        }
+        message={
+          pendingCustomerPricePrompt
+            ? `${pendingCustomerPricePrompt.customerName} defaults to ${formatPriceTypeLabel(pendingCustomerPricePrompt.nextPriceType)} pricing, and your current bill already has items. Switch and re-price non-manual lines, or keep ${formatPriceTypeLabel(priceType)}?`
+            : ''
+        }
+        confirmLabel={
+          pendingCustomerPricePrompt
+            ? `Switch to ${formatPriceTypeLabel(pendingCustomerPricePrompt.nextPriceType)}`
+            : 'Switch'
+        }
+        cancelLabel={`Keep ${formatPriceTypeLabel(priceType)}`}
+        variant="primary"
+      />
 
       <ConfirmDialog
         open={confirmNewBillOpen}

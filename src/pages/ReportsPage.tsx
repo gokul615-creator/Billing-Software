@@ -115,10 +115,20 @@ export const ReportsPage: React.FC = () => {
       let rows: Array<Array<string | number>> = [];
 
       if ((tab === 'dailySales' || tab === 'monthlySales') && salesReport) {
-        headers = ['Period', 'Invoices', 'Taxable (INR)', 'GST (INR)', 'Total (INR)'];
+        headers = [
+          'Period',
+          'Invoices',
+          'Retail (INR)',
+          'Wholesale (INR)',
+          'Taxable (INR)',
+          'GST (INR)',
+          'Total (INR)',
+        ];
         rows = salesReport.periodBreakdown.map((r) => [
           formatReportPeriod(r.period, tab),
           r.invoiceCount,
+          paiseToDecimalString(r.retailTotalPaise),
+          paiseToDecimalString(r.wholesaleTotalPaise),
           paiseToDecimalString(r.taxablePaise),
           paiseToDecimalString(r.taxPaise),
           paiseToDecimalString(r.grandTotalPaise),
@@ -383,6 +393,43 @@ export const ReportsPage: React.FC = () => {
               </div>
             </div>
 
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="rounded-[12px] border border-olive-border bg-white p-4">
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="text-[12px] font-semibold uppercase tracking-wide text-olive-success">
+                    Retail Sales
+                  </p>
+                  <span className="text-[12px] tabular-nums text-olive-muted">
+                    {salesReport.priceTypeSplit.retail.invoiceCount} bills
+                  </span>
+                </div>
+                <p className="mt-2 text-[20px] font-bold leading-none tabular-nums text-olive-dark">
+                  {formatINR(salesReport.priceTypeSplit.retail.grandTotalPaise)}
+                </p>
+                <p className="mt-1.5 text-[12px] tabular-nums text-olive-muted">
+                  Taxable {formatINR(salesReport.priceTypeSplit.retail.taxablePaise)} • GST{' '}
+                  {formatINR(salesReport.priceTypeSplit.retail.totalTaxPaise)}
+                </p>
+              </div>
+              <div className="rounded-[12px] border border-olive-border bg-white p-4">
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="text-[12px] font-semibold uppercase tracking-wide text-olive-primary">
+                    Wholesale Sales
+                  </p>
+                  <span className="text-[12px] tabular-nums text-olive-muted">
+                    {salesReport.priceTypeSplit.wholesale.invoiceCount} bills
+                  </span>
+                </div>
+                <p className="mt-2 text-[20px] font-bold leading-none tabular-nums text-olive-dark">
+                  {formatINR(salesReport.priceTypeSplit.wholesale.grandTotalPaise)}
+                </p>
+                <p className="mt-1.5 text-[12px] tabular-nums text-olive-muted">
+                  Taxable {formatINR(salesReport.priceTypeSplit.wholesale.taxablePaise)} • GST{' '}
+                  {formatINR(salesReport.priceTypeSplit.wholesale.totalTaxPaise)}
+                </p>
+              </div>
+            </div>
+
             <Card title={tab === 'dailySales' ? 'Daily Sales Summary' : 'Monthly Sales Summary'}>
               {salesReport.periodBreakdown.length === 0 ? (
                 <EmptyState
@@ -397,6 +444,8 @@ export const ReportsPage: React.FC = () => {
                       <tr>
                         <th>Period</th>
                         <th className="text-right">Invoices</th>
+                        <th className="text-right">Retail</th>
+                        <th className="text-right">Wholesale</th>
                         <th className="text-right">Taxable</th>
                         <th className="text-right">GST</th>
                         <th className="text-right">Total</th>
@@ -409,6 +458,14 @@ export const ReportsPage: React.FC = () => {
                             {formatReportPeriod(r.period, tab)}
                           </td>
                           <td className="text-right tabular-nums">{r.invoiceCount}</td>
+                          <td className="text-right tabular-nums text-olive-muted">
+                            {formatINR(r.retailTotalPaise)}{' '}
+                            <span className="text-[11px]">({r.retailCount})</span>
+                          </td>
+                          <td className="text-right tabular-nums text-olive-muted">
+                            {formatINR(r.wholesaleTotalPaise)}{' '}
+                            <span className="text-[11px]">({r.wholesaleCount})</span>
+                          </td>
                           <td className="text-right tabular-nums">
                             {formatINR(r.taxablePaise)}
                           </td>
@@ -424,6 +481,12 @@ export const ReportsPage: React.FC = () => {
                         <td className="px-4 py-3">Total</td>
                         <td className="px-4 py-3 text-right tabular-nums">
                           {salesReport.summary.invoiceCount}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {formatINR(salesReport.priceTypeSplit.retail.grandTotalPaise)}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {formatINR(salesReport.priceTypeSplit.wholesale.grandTotalPaise)}
                         </td>
                         <td className="px-4 py-3 text-right tabular-nums">
                           {formatINR(salesReport.summary.taxablePaise)}
