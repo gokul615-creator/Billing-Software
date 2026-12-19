@@ -16,10 +16,26 @@ function escapeHtml(str: string | null | undefined): string {
     .replace(/"/g, '&quot;');
 }
 
+const IST_DATE_FMT = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+});
+
 function formatDateDDMMYYYY(isoOrDate: string | null | undefined): string {
   if (!isoOrDate) return '';
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoOrDate.trim());
-  if (!match) return isoOrDate;
+  const trimmed = isoOrDate.trim();
+  const pureMatch = /^(\d{4})-(\d{2})-(\d{2})(?:T00:00:00(?:\.0+)?Z?)?$/.exec(trimmed);
+  if (pureMatch) {
+    return `${pureMatch[3]}/${pureMatch[2]}/${pureMatch[1]}`;
+  }
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime()) && trimmed.includes('T')) {
+    return IST_DATE_FMT.format(parsed);
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+  if (!match) return trimmed;
   return `${match[3]}/${match[2]}/${match[1]}`;
 }
 

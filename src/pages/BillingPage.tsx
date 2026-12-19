@@ -58,6 +58,7 @@ import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Select } from '../components/ui/Select';
+import { SortableHeader, SortDirection } from '../components/ui/SortableHeader';
 import { useToast } from '../hooks/useToast';
 import { formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
 
@@ -125,13 +126,15 @@ export const BillingPage: React.FC<BillingPageProps> = ({
   // Switch seamlessly between Invoice History & Bill Workbench without losing unfinished bill state
   const [activeView, setActiveView] = useState<BillingView>('workbench');
 
-  // History filters (stored as YYYY-MM-DD, displayed as DD/MM/YYYY)
+  // History filters & sorting (stored as YYYY-MM-DD, displayed as DD/MM/YYYY)
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('');
   const [priceTypeFilter, setPriceTypeFilter] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [sortBy, setSortBy] = useState<'invoiceNumber' | 'invoiceDate' | 'customerName' | 'grandTotalPaise' | 'balancePaise'>('invoiceDate');
+  const [sortDir, setSortDir] = useState<SortDirection>('desc');
 
   // Workbench / Bill Creator persistent state
   const [editingDraftId, setEditingDraftId] = useState<number | undefined>(undefined);
@@ -503,14 +506,15 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     setHighlightedProductIdx(0);
   }, [productSearch]);
 
-  const addProductLine = (prod: ProductDTO) => {
+  const addProductLine = (prod: ProductDTO, focusQty = false) => {
+    const newLineId = nextInvoiceLineId();
     const listPrice = getListPricePaise(prod, priceType);
     const gstMode = getListGstMode(prod, priceType);
     const priceLabel = formatPriceTypeLabel(priceType);
     setLines((prev) => [
       ...prev,
       {
-        lineId: nextInvoiceLineId(),
+        lineId: newLineId,
         productId: prod.id,
         qtyStr: '1',
         unitPriceStr: listPrice !== null && listPrice > 0 ? paiseToDecimalString(listPrice) : '',
@@ -529,6 +533,15 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         `Missing ${priceLabel} price`,
         `${prod.name} does not have a ${priceLabel} price set yet. Set it in Products before saving.`,
       );
+    }
+    if (focusQty) {
+      window.setTimeout(() => {
+        const qtyInput = document.querySelector<HTMLInputElement>(
+          `input[data-bill-qty-line-id="${newLineId}"]`,
+        );
+        qtyInput?.focus();
+        qtyInput?.select();
+      }, 20);
     }
   };
 
@@ -552,7 +565,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       e.preventDefault();
       const target = filteredQuickProducts[highlightedProductIdx] ?? filteredQuickProducts[0];
       if (target) {
-        addProductLine(target);
+        addProductLine(target, true);
       }
     } else if (e.key === 'Escape' && productSearch) {
       e.preventDefault();
@@ -650,6 +663,37 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         c.gstin.toLowerCase().includes(q),
     );
   }, [customerSearch, customers]);
+
+  const sortedInvoices = useMemo(() => {
+    const copy = [...invoices];
+    copy.sort((a, b) => {
+      let cmp = 0;
+      if (sortBy === 'invoiceNumber') cmp = a.invoiceNumber.localeCompare(b.invoiceNumber);
+      else if (sortBy === 'customerName') cmp = a.customerName.localeCompare(b.customerName);
+      else if (sortBy === 'grandTotalPaise') cmp = a.grandTotalPaise - b.grandTotalPaise;
+      else if (sortBy === 'balancePaise') cmp = a.balancePaise - b.balancePaise;
+      else cmp = a.invoiceDate.localeCompare(b.invoiceDate);
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+    return copy;
+  }, [invoices, sortBy, sortDir]);
+
+  const toggleHistorySort = (col: typeof sortBy) => {
+    if (sortBy === col) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(col);
+      setSortDir(col === 'invoiceDate' || col === 'grandTotalPaise' ? 'desc' : 'asc');
+    }
+  };
+
+  const hasHistoryFilters = Boolean(
+    search || statusFilter || paymentFilter || priceTypeFilter || fromDate || toDate,
+  );
+
+  const handleSaveRef = useRef<(finalize: boolean, printAfterSave?: boolean) => Promise<void>>(
+    async () => {},
+  );
 
   const handleSave = async (finalize: boolean, printAfterSave = false) => {
     if (saving) return;
@@ -755,6 +799,16 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       setSaving(false);
     }
   };
+  handleSaveRef.current = handleSave;
+
+  useEffect(() => {
+    if (!isVisible || activeView !== 'workbench') return;
+    const onSaveShortcut = () => {
+      void handleSaveRef.current(false, false);
+    };
+    window.addEventListener('garuda:save-shortcut', onSaveShortcut);
+    return () => window.removeEventListener('garuda:save-shortcut', onSaveShortcut);
+  }, [isVisible, activeView]);
 
   const handleExportPdf = async (id: number) => {
     try {
@@ -872,7 +926,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                       variant="secondary"
                       size="sm"
                       icon={
-                        <Store strokeWidth={1.75} className="h-[16px] w-[16px] text-olive-primary" />
+                        <Store strokeWidth={1.75} className="h-[18px] w-[18px] text-olive-primary" />
                       }
                       onClick={() => void handleSelectWalkInRetail()}
                       title="Pick Walk-in Retail Customer (Intra-State, no GSTIN needed)"
@@ -999,7 +1053,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                             type="button"
                             role="option"
                             aria-selected={idx === highlightedProductIdx}
-                            onClick={() => addProductLine(p)}
+                            onClick={() => addProductLine(p, true)}
                             className={`flex w-full items-center justify-between border-b border-olive-border/70 px-4 py-2.5 text-left text-[14px] last:border-b-0 ${
                               idx === highlightedProductIdx
                                 ? 'bg-olive-pale text-olive-ink'
@@ -1054,7 +1108,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                           return lp !== null && lp > 0;
                         }) ??
                         products[0];
-                      if (first) addProductLine(first);
+                      if (first) addProductLine(first, true);
                     }}
                   >
                     Add Line
@@ -1080,7 +1134,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                               return lp !== null && lp > 0;
                             }) ??
                             products[0];
-                          if (first) addProductLine(first);
+                          if (first) addProductLine(first, true);
                         }}
                       >
                         Add First Item
@@ -1181,6 +1235,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                               <td className="!px-1 py-2 align-top">
                                 <input
                                   type="number"
+                                  data-bill-qty-line-id={line.lineId}
                                   aria-label={`Line ${idx + 1} quantity`}
                                   step="0.001"
                                   min="0.001"
@@ -1240,7 +1295,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                                     rateLockedByPermission
                                       ? 'cursor-not-allowed border-olive-border bg-olive-pale/70 text-olive-muted'
                                       : line.isPriceOverridden
-                                        ? 'border-amber-400 bg-amber-50/40 text-olive-ink focus:border-olive-primary'
+                                        ? 'border-[#D9B664] bg-olive-warningBg/45 text-olive-ink focus:border-olive-primary'
                                         : 'border-olive-border bg-white text-olive-ink focus:border-olive-primary'
                                   }`}
                                 />
@@ -1486,17 +1541,17 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                   </div>
 
                   {/* Prominent Total Block */}
-                  <div className="rounded-[12px] border border-olive-border bg-olive-pale px-3 py-2">
+                  <div className="rounded-[12px] border-2 border-olive-primary/35 bg-olive-light/70 px-3.5 py-2.5">
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-[12px] font-semibold uppercase tracking-wide text-olive-muted">
+                      <span className="text-[12px] font-bold uppercase tracking-wide text-olive-dark">
                         Grand Total
                       </span>
-                      <span className="text-[24px] font-bold leading-none tabular-nums text-olive-dark">
+                      <span className="text-[28px] font-extrabold leading-none tabular-nums text-olive-dark">
                         {formatINR(docTotals.grandTotalPaise)}
                       </span>
                     </div>
                     <p
-                      className="mt-1 truncate text-[11px] text-olive-muted"
+                      className="mt-1 truncate text-[11px] font-medium text-olive-muted"
                       title={amountInWordsINR(docTotals.grandTotalPaise)}
                     >
                       {amountInWordsINR(docTotals.grandTotalPaise)}
@@ -1618,6 +1673,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                       type="button"
                       variant="secondary"
                       loading={saving}
+                      title="Save Draft (Ctrl+S)"
                       icon={<Save strokeWidth={1.75} className="h-[18px] w-[18px]" />}
                       onClick={() => handleSave(false, false)}
                     >
@@ -1702,32 +1758,86 @@ export const BillingPage: React.FC<BillingPageProps> = ({
             <div className="p-4">
               <ErrorState message={loadError} onRetry={loadAll} />
             </div>
-          ) : invoices.length === 0 ? (
+          ) : sortedInvoices.length === 0 ? (
             <EmptyState
               icon={<Receipt strokeWidth={1.75} className="h-[18px] w-[18px]" />}
-              title="No sales bills found"
-              description="Switch to Create Bill or click New Bill in the sidebar to issue your first GST invoice."
-              action={<Button onClick={requestNewBill}>Create Bill</Button>}
+              title={hasHistoryFilters ? 'No matching invoices' : 'No sales bills found'}
+              description={
+                hasHistoryFilters
+                  ? 'Try clearing or widening your search, price list, status, or date filters.'
+                  : 'Switch to Create Bill or click New Bill in the sidebar to issue your first GST invoice.'
+              }
+              action={
+                hasHistoryFilters ? (
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setSearch('');
+                      setPriceTypeFilter('');
+                      setStatusFilter('');
+                      setPaymentFilter('');
+                      setFromDate('');
+                      setToDate('');
+                    }}
+                  >
+                    Clear Filters
+                  </Button>
+                ) : (
+                  <Button onClick={requestNewBill}>Create Bill</Button>
+                )
+              }
             />
           ) : (
             <div className="overflow-x-auto">
               <table className="ui-table text-[13px]">
                 <thead>
                   <tr>
-                    <th className="!px-2">Invoice #</th>
-                    <th className="!px-2">Date</th>
-                    <th className="!px-2">Customer</th>
+                    <SortableHeader
+                      label="Invoice #"
+                      active={sortBy === 'invoiceNumber'}
+                      direction={sortDir}
+                      onClick={() => toggleHistorySort('invoiceNumber')}
+                      className="!px-2"
+                    />
+                    <SortableHeader
+                      label="Date"
+                      active={sortBy === 'invoiceDate'}
+                      direction={sortDir}
+                      onClick={() => toggleHistorySort('invoiceDate')}
+                      className="!px-2"
+                    />
+                    <SortableHeader
+                      label="Customer"
+                      active={sortBy === 'customerName'}
+                      direction={sortDir}
+                      onClick={() => toggleHistorySort('customerName')}
+                      className="!px-2"
+                    />
                     <th className="!px-2">Price List</th>
                     <th className="!px-2">Tax</th>
                     <th className="!px-2">Status</th>
                     <th className="!px-2">Payment</th>
-                    <th className="!px-2 text-right">Total</th>
-                    <th className="!px-2 text-right">Balance</th>
+                    <SortableHeader
+                      label="Total"
+                      align="right"
+                      active={sortBy === 'grandTotalPaise'}
+                      direction={sortDir}
+                      onClick={() => toggleHistorySort('grandTotalPaise')}
+                      className="!px-2 text-right"
+                    />
+                    <SortableHeader
+                      label="Balance"
+                      align="right"
+                      active={sortBy === 'balancePaise'}
+                      direction={sortDir}
+                      onClick={() => toggleHistorySort('balancePaise')}
+                      className="!px-2 text-right"
+                    />
                     <th className="!px-2 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {invoices.map((inv) => (
+                  {sortedInvoices.map((inv) => (
                     <tr key={inv.id}>
                       <td
                         className="max-w-[140px] truncate whitespace-nowrap !px-2 font-mono text-[12px] font-semibold text-olive-dark"
@@ -1861,6 +1971,14 @@ export const BillingPage: React.FC<BillingPageProps> = ({
             setQuickCustOpen(false);
           }
         }}
+        hasUnsavedChanges={Boolean(
+          quickCustName ||
+            quickCustPhone ||
+            quickCustEmail ||
+            quickCustAddress ||
+            quickCustGstin ||
+            (quickCustOpeningStr && quickCustOpeningStr !== '0'),
+        )}
         title="Add New Customer"
         subtitle="Customer will be saved and selected automatically on your current invoice"
         maxWidthClass="max-w-xl"
@@ -2087,9 +2205,9 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                     <td className="font-medium text-olive-ink">
                       {item.productName}
                       {item.isPriceOverridden && (
-                        <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-800">
+                        <Badge tone="amber" className="ml-1.5 !px-1.5 !py-0 !text-[10px]">
                           Manual
-                        </span>
+                        </Badge>
                       )}
                     </td>
                     <td className="text-right tabular-nums">

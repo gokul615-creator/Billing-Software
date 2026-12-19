@@ -24,6 +24,7 @@ import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Select } from '../components/ui/Select';
+import { SortableHeader, SortDirection } from '../components/ui/SortableHeader';
 import { useToast } from '../hooks/useToast';
 import { formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
 
@@ -73,6 +74,8 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
   const [statusFilter, setStatusFilter] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [sortBy, setSortBy] = useState<'purchaseNumber' | 'purchaseDate' | 'grandTotalPaise' | 'balancePaise'>('purchaseDate');
+  const [sortDir, setSortDir] = useState<SortDirection>('desc');
 
   // Workbench Editor state
   const [editingDraftId, setEditingDraftId] = useState<number | undefined>(undefined);
@@ -250,11 +253,12 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
     setHighlightedProductIdx(0);
   }, [productSearch]);
 
-  const addProductLine = (prod: ProductDTO) => {
+  const addProductLine = (prod: ProductDTO, focusQty = false) => {
+    const newLineId = nextPurchaseLineId();
     setLines((prev) => [
       ...prev,
       {
-        lineId: nextPurchaseLineId(),
+        lineId: newLineId,
         productId: prod.id,
         qtyStr: '1',
         unitCostStr: paiseToDecimalString(prod.purchasePricePaise),
@@ -265,6 +269,15 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
     setIsDirtyPurchase(true);
     setProductSearch('');
     setHighlightedProductIdx(0);
+    if (focusQty) {
+      window.setTimeout(() => {
+        const qtyInput = document.querySelector<HTMLInputElement>(
+          `input[data-pur-qty-line-id="${newLineId}"]`,
+        );
+        qtyInput?.focus();
+        qtyInput?.select();
+      }, 20);
+    }
   };
 
   const handleProductSearchKeyDown: React.KeyboardEventHandler<HTMLInputElement> = (e) => {
@@ -277,7 +290,7 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
     } else if (e.key === 'Enter') {
       e.preventDefault();
       const target = filteredQuickProducts[highlightedProductIdx] ?? filteredQuickProducts[0];
-      if (target) addProductLine(target);
+      if (target) addProductLine(target, true);
     } else if (e.key === 'Escape' && productSearch) {
       e.preventDefault();
       setProductSearch('');
@@ -304,6 +317,8 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
         : 0;
 
   const balanceDuePaise = Math.max(0, docTotals.grandTotalPaise - effectivePaidPaise);
+
+  const handleSavePurchaseRef = useRef<(finalize: boolean) => Promise<void>>(async () => {});
 
   const handleSavePurchase = async (finalize: boolean) => {
     if (saving) return;
@@ -365,6 +380,16 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
       setSaving(false);
     }
   };
+  handleSavePurchaseRef.current = handleSavePurchase;
+
+  useEffect(() => {
+    if (activeView !== 'workbench') return;
+    const onSaveShortcut = () => {
+      void handleSavePurchaseRef.current(false);
+    };
+    window.addEventListener('garuda:save-shortcut', onSaveShortcut);
+    return () => window.removeEventListener('garuda:save-shortcut', onSaveShortcut);
+  }, [activeView]);
 
   const handleCancelPurchase = async (reason?: string) => {
     if (!cancelTarget || !reason) return;
@@ -605,6 +630,7 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
                               <td className="!px-1 py-2">
                                 <input
                                   type="number"
+                                  data-pur-qty-line-id={line.lineId}
                                   aria-label={`Purchase line ${idx + 1} quantity`}
                                   step="0.001"
                                   min="0.001"
@@ -877,6 +903,7 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
                         variant="secondary"
                         size="sm"
                         loading={saving}
+                        title="Save Draft (Ctrl+S)"
                         onClick={() => void handleSavePurchase(false)}
                       >
                         Save Draft
@@ -942,26 +969,113 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
           ) : purchases.length === 0 ? (
             <EmptyState
               icon={<ShoppingBag strokeWidth={1.75} className="h-[18px] w-[18px]" />}
-              title="No purchases recorded yet"
-              description="Switch to Record Purchase to add incoming stock and bills."
-              action={<Button onClick={requestNewPurchase}>Record First Purchase</Button>}
+              title={
+                search || statusFilter || fromDate || toDate
+                  ? 'No matching purchases'
+                  : 'No purchases recorded yet'
+              }
+              description={
+                search || statusFilter || fromDate || toDate
+                  ? 'Clear your search or date filters to view all recorded purchases.'
+                  : 'Switch to Record Purchase to add incoming stock and bills.'
+              }
+              action={
+                search || statusFilter || fromDate || toDate ? (
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setSearch('');
+                      setStatusFilter('');
+                      setFromDate('');
+                      setToDate('');
+                    }}
+                  >
+                    Clear Filters
+                  </Button>
+                ) : (
+                  <Button onClick={requestNewPurchase}>Record First Purchase</Button>
+                )
+              }
             />
           ) : (
             <div className="overflow-x-auto">
               <table className="ui-table text-[13px]">
                 <thead>
                   <tr>
-                    <th>Purchase #</th>
-                    <th>Purchase Date</th>
+                    <SortableHeader
+                      label="Purchase #"
+                      active={sortBy === 'purchaseNumber'}
+                      direction={sortDir}
+                      onClick={() => {
+                        if (sortBy === 'purchaseNumber')
+                          setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                        else {
+                          setSortBy('purchaseNumber');
+                          setSortDir('asc');
+                        }
+                      }}
+                    />
+                    <SortableHeader
+                      label="Purchase Date"
+                      active={sortBy === 'purchaseDate'}
+                      direction={sortDir}
+                      onClick={() => {
+                        if (sortBy === 'purchaseDate')
+                          setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                        else {
+                          setSortBy('purchaseDate');
+                          setSortDir('desc');
+                        }
+                      }}
+                    />
                     <th>Status</th>
-                    <th className="text-right">Total Amount</th>
-                    <th className="text-right">Balance</th>
+                    <SortableHeader
+                      label="Total Amount"
+                      align="right"
+                      active={sortBy === 'grandTotalPaise'}
+                      direction={sortDir}
+                      onClick={() => {
+                        if (sortBy === 'grandTotalPaise')
+                          setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                        else {
+                          setSortBy('grandTotalPaise');
+                          setSortDir('desc');
+                        }
+                      }}
+                      className="text-right"
+                    />
+                    <SortableHeader
+                      label="Balance"
+                      align="right"
+                      active={sortBy === 'balancePaise'}
+                      direction={sortDir}
+                      onClick={() => {
+                        if (sortBy === 'balancePaise')
+                          setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                        else {
+                          setSortBy('balancePaise');
+                          setSortDir('desc');
+                        }
+                      }}
+                      className="text-right"
+                    />
                     <th>Payment Status</th>
                     <th className="text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {purchases.map((p) => (
+                  {[...purchases]
+                    .sort((a, b) => {
+                      let cmp = 0;
+                      if (sortBy === 'purchaseNumber')
+                        cmp = a.purchaseNumber.localeCompare(b.purchaseNumber);
+                      else if (sortBy === 'grandTotalPaise')
+                        cmp = a.grandTotalPaise - b.grandTotalPaise;
+                      else if (sortBy === 'balancePaise') cmp = a.balancePaise - b.balancePaise;
+                      else cmp = a.purchaseDate.localeCompare(b.purchaseDate);
+                      return sortDir === 'asc' ? cmp : -cmp;
+                    })
+                    .map((p) => (
                     <tr key={p.id}>
                       <td>
                         <p className="font-mono text-[13px] font-semibold text-olive-dark">
