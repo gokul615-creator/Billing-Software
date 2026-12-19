@@ -5,6 +5,7 @@ import {
   CreditCard,
   FilePlus2,
   HardDrive,
+  HelpCircle,
   LayoutDashboard,
   LogOut,
   Package,
@@ -122,6 +123,7 @@ interface AppShellProps {
   activeNav: NavKey;
   onNavigate: (key: NavKey) => void;
   onQuickNewInvoice: () => void;
+  onOpenShortcuts?: () => void;
   onLogout: () => void;
   currentUser: AuthUserDTO;
   businessName: string;
@@ -134,6 +136,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   activeNav,
   onNavigate,
   onQuickNewInvoice,
+  onOpenShortcuts,
   onLogout,
   currentUser,
   businessName: _businessName,
@@ -155,7 +158,8 @@ export const AppShell: React.FC<AppShellProps> = ({
           <button
             type="button"
             onClick={onQuickNewInvoice}
-            className="flex h-10 w-full items-center justify-center gap-2 rounded-[8px] bg-olive-primary px-4 text-[14px] font-semibold text-white transition-colors hover:bg-olive-sidebarHover focus:outline-none focus-visible:ring-2 focus-visible:ring-olive-light focus-visible:ring-offset-2 focus-visible:ring-offset-olive-sidebar"
+            title="Start a New Sales Bill (Ctrl+N)"
+            className="flex h-10 w-full items-center justify-center gap-2 rounded-[8px] bg-olive-primary px-4 text-[14px] font-semibold text-white transition-colors duration-150 hover:bg-olive-sidebarHover focus:outline-none focus-visible:ring-2 focus-visible:ring-olive-light focus-visible:ring-offset-2 focus-visible:ring-offset-olive-sidebar"
           >
             <FilePlus2 strokeWidth={1.75} className="h-[18px] w-[18px]" />
             <span>New Bill</span>
@@ -240,14 +244,21 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
 
           <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/10 pt-2 text-[12px] text-olive-light/80">
-            <div className="flex min-w-0 items-center gap-1.5">
+            <div className="flex min-w-0 items-center gap-1.5" title={businessGstin ? `GSTIN: ${businessGstin}` : undefined}>
               <HardDrive strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-olive-light" />
-              <span className="truncate font-medium">Offline Local Storage</span>
+              <span className="truncate font-medium">Offline Local</span>
             </div>
-            {businessGstin && (
-              <span className="truncate font-mono text-[10px] text-olive-light/70" title={`GSTIN: ${businessGstin}`}>
-                {businessGstin}
-              </span>
+            {onOpenShortcuts && (
+              <button
+                type="button"
+                onClick={onOpenShortcuts}
+                title="Keyboard Shortcuts (? or F1)"
+                aria-label="Keyboard shortcuts"
+                className="inline-flex shrink-0 items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium text-olive-light/85 transition-colors duration-150 hover:bg-olive-sidebarHover hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-olive-light"
+              >
+                <HelpCircle strokeWidth={1.75} className="h-3.5 w-3.5" />
+                <span>Shortcuts</span>
+              </button>
             )}
           </div>
         </div>

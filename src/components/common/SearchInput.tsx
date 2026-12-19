@@ -39,6 +39,7 @@ export const SearchInput: React.FC<SearchInputProps> = ({
           id={generatedId}
           ref={inputRef}
           type="text"
+          data-global-search="true"
           aria-label={ariaLabel || label || placeholder}
           value={value}
           onChange={(e) => onChange(e.target.value)}

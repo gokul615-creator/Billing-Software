@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { hasPermission } from '@shared/constants/permissions';
 import { AuthUserDTO } from '@shared/types/api';
+import { Button } from './components/ui/Button';
+import { Modal } from './components/ui/Modal';
 import { AppShell, NAV_ITEMS, NavKey } from './components/layout/AppShell';
 import { ToastProvider, useToast } from './hooks/useToast';
 import { unwrapApi } from './lib/api';
@@ -31,6 +33,7 @@ const AppContent: React.FC = () => {
   const [businessName, setBusinessName] = useState('GARUDA PACKS');
   const [businessGstin, setBusinessGstin] = useState('');
   const [logoDataUrl, setLogoDataUrl] = useState('');
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const loadSettingsSummary = useCallback(async () => {
     try {
@@ -88,19 +91,60 @@ const AppContent: React.FC = () => {
     }
   };
 
-  const handleNavigate = (target: NavKey) => {
+  const handleNavigate = useCallback(
+    (target: NavKey) => {
+      if (!currentUser) return;
+      const item = NAV_ITEMS.find((n) => n.key === target);
+      if (!item || !hasPermission(currentUser.role, item.permission)) {
+        toast.error('Access denied: your account does not have permission for this section.');
+        return;
+      }
+      setActiveNav(target);
+    },
+    [currentUser, toast],
+  );
+
+  useEffect(() => {
     if (!currentUser) return;
-    const item = NAV_ITEMS.find((n) => n.key === target);
-    if (!item || !hasPermission(currentUser.role, item.permission)) {
-      toast.error('Access denied: your account does not have permission for this section.');
-      return;
-    }
-    setActiveNav(target);
-  };
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      const isTypingTarget =
+        tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(target?.isContentEditable);
+
+      if (e.key === 'F1' || (!e.ctrlKey && !e.altKey && !e.metaKey && e.key === '?' && !isTypingTarget)) {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'n' && hasPermission(currentUser.role, 'billing.view')) {
+          e.preventDefault();
+          handleNavigate('billing');
+          setOpenNewInvoice(true);
+        } else if (k === 'k') {
+          e.preventDefault();
+          const candidates = Array.from(
+            document.querySelectorAll<HTMLInputElement>('input[data-global-search="true"]'),
+          ).filter((el) => el.getClientRects().length > 0 && !el.disabled);
+          const targetSearch = candidates[candidates.length - 1];
+          targetSearch?.focus();
+          targetSearch?.select();
+        } else if (k === 's') {
+          e.preventDefault();
+          window.dispatchEvent(new CustomEvent('garuda:save-shortcut'));
+        }
+      }
+    };
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, [currentUser, handleNavigate]);
 
   if (authLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-olive-canvas text-sm font-medium text-olive-muted">
+      <div className="flex min-h-screen items-center justify-center bg-olive-bg text-sm font-medium text-olive-muted">
         Initializing GARUDA PACKS...
       </div>
     );
@@ -204,6 +248,7 @@ const AppContent: React.FC = () => {
         handleNavigate('billing');
         setOpenNewInvoice(true);
       }}
+      onOpenShortcuts={() => setShortcutsOpen(true)}
       onLogout={() => void handleLogout()}
       currentUser={currentUser}
       businessName={businessName}
@@ -221,6 +266,41 @@ const AppContent: React.FC = () => {
         </div>
       )}
       {safeNav !== 'billing' && renderPage()}
+
+      <Modal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        title="Keyboard Shortcuts"
+        subtitle="Fast keyboard controls for daily GARUDA PACKS billing"
+        maxWidthClass="max-w-md"
+        footer={
+          <Button variant="primary" onClick={() => setShortcutsOpen(false)}>
+            Got It
+          </Button>
+        }
+      >
+        <div className="space-y-2.5 text-[13px]">
+          {[
+            { keys: 'Ctrl + N', action: 'Start a New Bill (safe prompt if items entered)' },
+            { keys: 'Ctrl + K', action: 'Focus active Search / Quick Product bar' },
+            { keys: 'Ctrl + S', action: 'Save Draft Bill / Purchase / Settings' },
+            { keys: '↑ / ↓ / Enter', action: 'Pick highlighted product & jump to Quantity' },
+            { keys: 'Tab / Shift + Tab', action: 'Move smoothly across fields' },
+            { keys: 'Esc', action: 'Close open dialog (confirms if unsaved edits)' },
+            { keys: 'F1 or ?', action: 'Open / close this Keyboard Shortcuts dialog' },
+          ].map((row) => (
+            <div
+              key={row.keys}
+              className="flex items-center justify-between gap-4 rounded-[8px] border border-olive-border bg-olive-pale/50 px-3 py-2"
+            >
+              <span className="text-olive-ink">{row.action}</span>
+              <kbd className="shrink-0 rounded-[6px] border border-olive-border bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-olive-dark">
+                {row.keys}
+              </kbd>
+            </div>
+          ))}
+        </div>
+      </Modal>
     </AppShell>
   );
 };

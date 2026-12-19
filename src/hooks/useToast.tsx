@@ -58,7 +58,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           <div
             key={t.id}
             role={t.type === 'error' ? 'alert' : 'status'}
-            className={`pointer-events-auto flex items-start gap-3 rounded-[12px] border bg-white p-4 shadow-lg transition-all ${
+            className={`pointer-events-auto flex items-start gap-3 rounded-[12px] border bg-white p-4 shadow-lg transition-all duration-150 ${
               t.type === 'error'
                 ? 'border-[#EFC6C2]'
                 : t.type === 'success'

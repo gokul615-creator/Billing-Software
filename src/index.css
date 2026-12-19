@@ -51,11 +51,50 @@
   }
 
   .ui-table tbody tr {
-    @apply h-[44px] border-b border-olive-border/80 transition-colors hover:bg-olive-pale/60 last:border-b-0;
+    @apply h-[44px] border-b border-olive-border/80 transition-colors duration-150 hover:bg-olive-pale/60 last:border-b-0;
   }
 
   .ui-table tbody td {
     @apply px-4 py-2 text-olive-ink align-middle;
+  }
+}
+
+@keyframes modalFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-backdrop-enter {
+  animation: modalFadeIn 150ms ease-out;
+}
+
+.modal-panel-enter {
+  animation: modalPanelIn 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

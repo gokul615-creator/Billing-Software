@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, X } from 'lucide-react';
 
 interface ModalProps {
   open: boolean;
@@ -7,6 +7,7 @@ interface ModalProps {
   title: string;
   subtitle?: string;
   maxWidthClass?: string;
+  hasUnsavedChanges?: boolean;
   children: React.ReactNode;
   footer?: React.ReactNode;
 }
@@ -20,6 +21,7 @@ export const Modal: React.FC<ModalProps> = ({
   title,
   subtitle,
   maxWidthClass = 'max-w-2xl',
+  hasUnsavedChanges = false,
   children,
   footer,
 }) => {
@@ -27,7 +29,29 @@ export const Modal: React.FC<ModalProps> = ({
   const bodyRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const unsavedRef = useRef(hasUnsavedChanges);
+  unsavedRef.current = hasUnsavedChanges;
+  const [discardPromptOpen, setDiscardPromptOpen] = useState(false);
+  const discardOpenRef = useRef(discardPromptOpen);
+  discardOpenRef.current = discardPromptOpen;
   const titleId = React.useId();
+
+  useEffect(() => {
+    if (!open) {
+      setDiscardPromptOpen(false);
+    }
+  }, [open]);
+
+  const requestClose = () => {
+    if (unsavedRef.current && !discardOpenRef.current) {
+      setDiscardPromptOpen(true);
+      return;
+    }
+    setDiscardPromptOpen(false);
+    onCloseRef.current();
+  };
+  const requestCloseRef = useRef(requestClose);
+  requestCloseRef.current = requestClose;
 
   useEffect(() => {
     if (!open) return;
@@ -63,7 +87,11 @@ export const Modal: React.FC<ModalProps> = ({
 
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onCloseRef.current();
+        if (discardOpenRef.current) {
+          setDiscardPromptOpen(false);
+          return;
+        }
+        requestCloseRef.current();
         return;
       }
 
@@ -113,11 +141,11 @@ export const Modal: React.FC<ModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#283226]/45 p-4 backdrop-blur-[1px]"
+      className="modal-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#283226]/45 p-4 backdrop-blur-[1px]"
     >
       <div
         ref={dialogRef}
-        className={`flex max-h-[92vh] w-full flex-col overflow-hidden rounded-[12px] border border-olive-border bg-white shadow-xl ${maxWidthClass}`}
+        className={`modal-panel-enter flex max-h-[92vh] w-full flex-col overflow-hidden rounded-[12px] border border-olive-border bg-white shadow-xl ${maxWidthClass}`}
       >
         <div className="flex items-start justify-between gap-4 border-b border-olive-border bg-olive-pale px-6 py-4">
           <div className="min-w-0">
@@ -128,13 +156,44 @@ export const Modal: React.FC<ModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            className="rounded-[8px] p-1.5 text-olive-muted transition-colors hover:bg-olive-light hover:text-olive-ink"
+            onClick={requestClose}
+            className="rounded-[8px] p-1.5 text-olive-muted transition-colors duration-150 hover:bg-olive-light hover:text-olive-ink"
             aria-label="Close dialog"
           >
             <X strokeWidth={1.75} className="h-[18px] w-[18px]" />
           </button>
         </div>
+
+        {discardPromptOpen && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EED9A4] bg-olive-warningBg px-6 py-3"
+          >
+            <div className="flex items-center gap-2 text-[13px] font-medium text-olive-warning">
+              <AlertTriangle strokeWidth={1.75} className="h-[18px] w-[18px] shrink-0" />
+              <span>You have unsaved changes. Discard them and close?</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setDiscardPromptOpen(false)}
+                className="h-8 rounded-[8px] border border-olive-border bg-white px-3 text-[12px] font-semibold text-olive-ink transition-colors duration-150 hover:bg-olive-pale"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDiscardPromptOpen(false);
+                  onCloseRef.current();
+                }}
+                className="h-8 rounded-[8px] bg-olive-danger px-3 text-[12px] font-semibold text-white transition-colors duration-150 hover:bg-[#8E3228]"
+              >
+                Discard &amp; Close
+              </button>
+            </div>
+          </div>
+        )}
 
         <div ref={bodyRef} className="flex-1 overflow-y-auto px-6 py-6">
           {children}
