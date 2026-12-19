@@ -62,6 +62,7 @@ import { useToast } from '../hooks/useToast';
 import { formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
 
 interface InvoiceLineDraft {
+  lineId: string;
   productId: number;
   qtyStr: string;
   unitPriceStr: string;
@@ -71,6 +72,9 @@ interface InvoiceLineDraft {
   isPriceOverridden: boolean;
   priceSetByAdmin?: boolean;
 }
+
+let invoiceLineSeq = 1;
+const nextInvoiceLineId = () => `inv-line-${invoiceLineSeq++}`;
 
 const getListPricePaise = (prod: ProductDTO, pType: PriceType): number | null =>
   pType === 'RETAIL' ? prod.retailPricePaise : prod.wholesalePricePaise;
@@ -259,6 +263,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         firstProd
           ? [
               {
+                lineId: nextInvoiceLineId(),
                 productId: firstProd.id,
                 qtyStr: '1',
                 unitPriceStr: paiseToDecimalString(getListPricePaise(firstProd, initPriceType) ?? 0),
@@ -336,6 +341,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     setSupplyTypeOverride(inv.supplyType);
     setLines(
       inv.items.map((item) => ({
+        lineId: nextInvoiceLineId(),
         productId: item.productId,
         qtyStr: String(milliToQty(item.qtyMilli)),
         unitPriceStr: paiseToDecimalString(item.unitPricePaise),
@@ -412,10 +418,11 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     [productMap, lines.length, toast],
   );
 
-  const applyCustomerSelection = (cust: CustomerDTO) => {
+  const applyCustomerSelection = (cust: CustomerDTO, settOverride?: BusinessSettingsDTO | null) => {
+    const effSettings = settOverride ?? settings;
     setCustomerId(String(cust.id));
     setIsDirtyBill(true);
-    setSupplyTypeOverride(determineSupplyType(settings?.stateCode, cust.stateCode));
+    setSupplyTypeOverride(determineSupplyType(effSettings?.stateCode, cust.stateCode));
     const custPriceType = cust.defaultPriceType ?? 'WHOLESALE';
     if (custPriceType !== priceType) {
       if (lines.length > 0) {
@@ -440,14 +447,18 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
   const handleSelectWalkInRetail = async () => {
     try {
-      const walkIn = await unwrapApi(window.api.customers.ensureWalkInRetail());
+      const [walkIn, freshSettings] = await Promise.all([
+        unwrapApi(window.api.customers.ensureWalkInRetail()),
+        unwrapApi(window.api.settings.get()),
+      ]);
+      setSettings(freshSettings);
       setCustomers((prev) =>
         prev.some((c) => c.id === walkIn.id)
           ? prev.map((c) => (c.id === walkIn.id ? walkIn : c))
           : [walkIn, ...prev],
       );
       setCustomerSearch('');
-      applyCustomerSelection(walkIn);
+      applyCustomerSelection(walkIn, freshSettings);
     } catch (err) {
       toast.error('Walk-in customer unavailable', err instanceof Error ? err.message : undefined);
     }
@@ -495,6 +506,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     setLines((prev) => [
       ...prev,
       {
+        lineId: nextInvoiceLineId(),
         productId: prod.id,
         qtyStr: '1',
         unitPriceStr: listPrice !== null && listPrice > 0 ? paiseToDecimalString(listPrice) : '',
@@ -1102,7 +1114,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                               ? qtyToMilli(line.qtyStr || '0') > prod.stockMilli
                               : false;
                           return (
-                            <tr key={idx}>
+                            <tr key={line.lineId}>
                               <td className="!px-3 py-2 align-top">
                                 <select
                                   aria-label={`Line ${idx + 1} product`}

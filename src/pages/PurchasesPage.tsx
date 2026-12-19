@@ -28,12 +28,16 @@ import { useToast } from '../hooks/useToast';
 import { formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
 
 interface PurchaseLineDraft {
+  lineId: string;
   productId: number;
   qtyStr: string;
   unitCostStr: string;
   discountStr: string;
   gstBps: number;
 }
+
+let purchaseLineSeq = 1;
+const nextPurchaseLineId = () => `pur-line-${purchaseLineSeq++}`;
 
 type PurchasePaymentChoice = 'PAID' | 'PARTIAL' | 'UNPAID';
 type PurchasesView = 'workbench' | 'history';
@@ -142,6 +146,7 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
         firstProd
           ? [
               {
+                lineId: nextPurchaseLineId(),
                 productId: firstProd.id,
                 qtyStr: '10',
                 unitCostStr: paiseToDecimalString(firstProd.purchasePricePaise),
@@ -209,6 +214,7 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
     setSupplyTypeOverride(p.supplyType);
     setLines(
       p.items.map((item) => ({
+        lineId: nextPurchaseLineId(),
         productId: item.productId,
         qtyStr: String(milliToQty(item.qtyMilli)),
         unitCostStr: paiseToDecimalString(item.unitCostPaise),
@@ -248,6 +254,7 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
     setLines((prev) => [
       ...prev,
       {
+        lineId: nextPurchaseLineId(),
         productId: prod.id,
         qtyStr: '1',
         unitCostStr: paiseToDecimalString(prod.purchasePricePaise),
@@ -561,7 +568,7 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
                           const calc = computedLines[idx];
                           const prod = productMap.get(line.productId);
                           return (
-                            <tr key={idx}>
+                            <tr key={line.lineId}>
                               <td className="!px-3 py-2">
                                 <select
                                   aria-label={`Purchase line ${idx + 1} product`}

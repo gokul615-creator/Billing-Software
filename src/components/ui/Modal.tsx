@@ -24,6 +24,8 @@ export const Modal: React.FC<ModalProps> = ({
   footer,
 }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const titleId = React.useId();
 
   useEffect(() => {
@@ -31,7 +33,7 @@ export const Modal: React.FC<ModalProps> = ({
 
     const previouslyFocused = document.activeElement as HTMLElement | null;
 
-    // Focus first interactive element inside dialog if none focused yet
+    // Focus first interactive element strictly once when dialog opens
     const focusTimer = window.setTimeout(() => {
       const root = dialogRef.current;
       if (!root || root.getClientRects().length === 0) return;
@@ -44,19 +46,29 @@ export const Modal: React.FC<ModalProps> = ({
     }, 10);
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!dialogRef.current || dialogRef.current.getClientRects().length === 0) {
-        return;
-      }
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
+      const root = dialogRef.current;
+      if (!root || root.getClientRects().length === 0) {
         return;
       }
 
-      if (e.key === 'Tab' && dialogRef.current) {
-        const focusables = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-        ).filter((el) => el.offsetParent !== null);
+      // Only handle keyboard navigation for the topmost visible dialog
+      const visibleDialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(
+        (d) => d.getClientRects().length > 0,
+      );
+      if (visibleDialogs[visibleDialogs.length - 1] !== root.parentElement) {
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        const focusables = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+          (el) => el.offsetParent !== null,
+        );
 
         if (focusables.length === 0) {
           e.preventDefault();
@@ -67,14 +79,11 @@ export const Modal: React.FC<ModalProps> = ({
         const last = focusables[focusables.length - 1];
 
         if (e.shiftKey) {
-          if (document.activeElement === first || !dialogRef.current.contains(document.activeElement)) {
+          if (document.activeElement === first || !root.contains(document.activeElement)) {
             e.preventDefault();
             last.focus();
           }
-        } else if (
-          document.activeElement === last ||
-          !dialogRef.current.contains(document.activeElement)
-        ) {
+        } else if (document.activeElement === last || !root.contains(document.activeElement)) {
           e.preventDefault();
           first.focus();
         }
@@ -85,11 +94,15 @@ export const Modal: React.FC<ModalProps> = ({
     return () => {
       window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', onKeyDown);
-      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+      if (
+        previouslyFocused &&
+        previouslyFocused.isConnected &&
+        typeof previouslyFocused.focus === 'function'
+      ) {
         previouslyFocused.focus();
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

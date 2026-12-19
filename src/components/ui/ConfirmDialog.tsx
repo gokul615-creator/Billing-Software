@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Button } from './Button';
 import { Input } from './Input';
@@ -34,6 +34,13 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   const [reason, setReason] = useState('');
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setReason('');
+      setErr('');
+    }
+  }, [open]);
 
   const handleConfirm = async () => {
     if (requireReason && reason.trim().length < 3) {
