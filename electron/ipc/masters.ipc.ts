@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   bulkPriceImportApplySchema,
-  bulkPricePercentageSchema,
+  bulkPriceRupeeChangeSchema,
   businessSettingsUpdateSchema,
   categoryCreateSchema,
   categoryUpdateSchema,
@@ -87,11 +87,11 @@ export function registerMasterIpcHandlers(): void {
       priceImportService.applyBulkImport(input, { id: user.id, name: user.displayName }),
   );
   registerProtectedIpc(
-    'products:applyPercentageChange',
+    'products:applyRupeePriceChange',
     'products.bulkPriceUpdate',
-    bulkPricePercentageSchema,
+    bulkPriceRupeeChangeSchema,
     (input, user) =>
-      productService.applyPercentageChange(input, { id: user.id, name: user.displayName }),
+      productService.applyRupeePriceChange(input, { id: user.id, name: user.displayName }),
   );
   registerProtectedIpc(
     'products:downloadImportTemplate',

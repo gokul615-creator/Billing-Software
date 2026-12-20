@@ -181,15 +181,15 @@ export const bulkPriceImportApplySchema = z.object({
   rows: z.array(bulkPriceApplyRowSchema).min(1, 'Select at least one row to update'),
 });
 
-export const bulkPricePercentageSchema = z.object({
+export const bulkPriceRupeeChangeSchema = z.object({
   productIds: z.array(idSchema).min(1, 'Select at least one product'),
   target: z.enum(['WHOLESALE', 'RETAIL', 'BOTH']),
-  percentChange: z
+  direction: z.enum(['INCREASE', 'DECREASE']),
+  amountPaise: z
     .number()
-    .finite()
-    .min(-95, 'Percentage decrease cannot exceed 95%')
-    .max(1000, 'Percentage increase cannot exceed 1000%')
-    .refine((v) => v !== 0, 'Enter a non-zero percentage change'),
+    .int('Amount must be in whole paise')
+    .positive('Amount must be greater than zero')
+    .max(10_000_000 * 100, 'Amount cannot exceed ₹1,00,00,000.00'),
 });
 
 // Stock Adjustment

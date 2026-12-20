@@ -502,3 +502,133 @@ export function inferProductUnit(params: {
     needsConfirm: true,
   };
 }
+
+export type BulkPriceTarget = 'WHOLESALE' | 'RETAIL' | 'BOTH';
+export type PriceAdjustmentDirection = 'INCREASE' | 'DECREASE';
+
+export interface RupeePriceCellPreview {
+  applicable: boolean;
+  oldPaise: number | null;
+  newPaise: number | null;
+  status: 'UNCHANGED' | 'UPDATE' | 'SKIPPED_NO_PRICE' | 'ERROR_NEGATIVE';
+  errorReason?: string;
+}
+
+export interface RupeePriceRowPreview {
+  productId: number;
+  name: string;
+  sku: string;
+  wholesale: RupeePriceCellPreview;
+  retail: RupeePriceCellPreview;
+  hasError: boolean;
+  willUpdate: boolean;
+}
+
+export interface RupeePriceChangePreview {
+  rows: RupeePriceRowPreview[];
+  hasErrors: boolean;
+  updatableCount: number;
+  skippedCount: number;
+}
+
+export function computeRupeeAdjustedCell(
+  currentPaise: number | null,
+  applicable: boolean,
+  direction: PriceAdjustmentDirection,
+  amountPaise: number | null,
+): RupeePriceCellPreview {
+  if (!applicable) {
+    return {
+      applicable: false,
+      oldPaise: currentPaise,
+      newPaise: currentPaise,
+      status: 'UNCHANGED',
+    };
+  }
+  if (currentPaise === null) {
+    return {
+      applicable: true,
+      oldPaise: null,
+      newPaise: null,
+      status: 'SKIPPED_NO_PRICE',
+    };
+  }
+  if (amountPaise === null || amountPaise <= 0) {
+    return {
+      applicable: true,
+      oldPaise: currentPaise,
+      newPaise: currentPaise,
+      status: 'UNCHANGED',
+    };
+  }
+  const delta = direction === 'INCREASE' ? amountPaise : -amountPaise;
+  const next = currentPaise + delta;
+  if (next < 0) {
+    return {
+      applicable: true,
+      oldPaise: currentPaise,
+      newPaise: next,
+      status: 'ERROR_NEGATIVE',
+      errorReason: 'Cannot fall below ₹0.00',
+    };
+  }
+  return {
+    applicable: true,
+    oldPaise: currentPaise,
+    newPaise: next,
+    status: 'UPDATE',
+  };
+}
+
+export function buildRupeePriceChangePreview(
+  products: Array<{
+    id: number;
+    name: string;
+    sku: string;
+    wholesalePricePaise: number | null;
+    retailPricePaise: number | null;
+  }>,
+  target: BulkPriceTarget,
+  direction: PriceAdjustmentDirection,
+  amountPaise: number | null,
+): RupeePriceChangePreview {
+  const applyWholesale = target === 'WHOLESALE' || target === 'BOTH';
+  const applyRetail = target === 'RETAIL' || target === 'BOTH';
+
+  let hasErrors = false;
+  let updatableCount = 0;
+  let skippedCount = 0;
+
+  const rows: RupeePriceRowPreview[] = products.map((p) => {
+    const wholesale = computeRupeeAdjustedCell(
+      p.wholesalePricePaise,
+      applyWholesale,
+      direction,
+      amountPaise,
+    );
+    const retail = computeRupeeAdjustedCell(
+      p.retailPricePaise,
+      applyRetail,
+      direction,
+      amountPaise,
+    );
+    const rowError = wholesale.status === 'ERROR_NEGATIVE' || retail.status === 'ERROR_NEGATIVE';
+    const willUpdate = wholesale.status === 'UPDATE' || retail.status === 'UPDATE';
+
+    if (rowError) hasErrors = true;
+    if (willUpdate && !rowError) updatableCount++;
+    else if (!rowError) skippedCount++;
+
+    return {
+      productId: p.id,
+      name: p.name,
+      sku: p.sku,
+      wholesale,
+      retail,
+      hasError: rowError,
+      willUpdate,
+    };
+  });
+
+  return { rows, hasErrors, updatableCount, skippedCount };
+}

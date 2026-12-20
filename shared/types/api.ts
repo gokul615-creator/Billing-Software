@@ -670,7 +670,7 @@ export interface ElectronApi {
     delete: (id: number) => Promise<ApiResult<{ deleted: boolean }>>;
     previewBulkImport: (filePath?: string) => Promise<ApiResult<BulkPriceImportPreviewDTO>>;
     applyBulkImport: (payload: unknown) => Promise<ApiResult<BulkPriceUpdateResultDTO>>;
-    applyPercentageChange: (payload: unknown) => Promise<ApiResult<BulkPriceUpdateResultDTO>>;
+    applyRupeePriceChange: (payload: unknown) => Promise<ApiResult<BulkPriceUpdateResultDTO>>;
     downloadImportTemplate: (format?: 'csv' | 'xlsx') => Promise<ApiResult<{ filePath: string | null }>>;
     previewProductImport: (filePath?: string) => Promise<ApiResult<ProductImportPreviewDTO>>;
     applyProductImport: (payload: unknown) => Promise<ApiResult<ProductImportApplyResultDTO>>;

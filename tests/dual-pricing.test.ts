@@ -11,6 +11,10 @@ import {
   GstMode,
   SupplyType,
 } from '../shared/utils/gst';
+import {
+  buildRupeePriceChangePreview,
+  parseStrictRupeesToPaise,
+} from '../shared/utils/product-import';
 
 type IpcHandlerFn = (event: unknown, rawInput: unknown) => Promise<ApiResult<unknown>>;
 
@@ -586,19 +590,122 @@ describe('GARUDA PACKS Dual Pricing: Math, RBAC, Bulk Import, Draft Locks & Repo
       }
     }
 
-    // Percentage update: +10% on DP-DUAL-01 retail price (5900 -> 6490)
-    const pctRes = await invokeIpc<{ updatedCount: number }>('products:applyPercentageChange', {
-      productIds: [dualPriceProductId],
-      target: 'RETAIL',
-      percentChange: 10,
-    });
-    expect(pctRes.ok).toBe(true);
-    const afterPctProd = await invokeIpc<{ retailPricePaise: number | null }>(
+    // Rupee price update: +₹5.00 (500 paise) on DP-DUAL-01 retail price (5900 -> 6400)
+    const rupeeRes = await invokeIpc<{ updatedCount: number; skippedCount: number }>(
+      'products:applyRupeePriceChange',
+      {
+        productIds: [dualPriceProductId],
+        target: 'RETAIL',
+        direction: 'INCREASE',
+        amountPaise: 500,
+      },
+    );
+    expect(rupeeRes.ok).toBe(true);
+    if (rupeeRes.ok) {
+      expect(rupeeRes.data).toEqual({ updatedCount: 1, skippedCount: 0 });
+    }
+    const afterRupeeProd = await invokeIpc<{ retailPricePaise: number | null }>(
       'products:getById',
       dualPriceProductId,
     );
-    expect(afterPctProd.ok).toBe(true);
-    if (afterPctProd.ok) expect(afterPctProd.data.retailPricePaise).toBe(6490);
+    expect(afterRupeeProd.ok).toBe(true);
+    if (afterRupeeProd.ok) expect(afterRupeeProd.data.retailPricePaise).toBe(6400);
+
+    // Rupee price decrease: -₹2.50 (250 paise) on Retail (6400 -> 6150), then +₹3.40 -> 6490
+    expect(parseStrictRupeesToPaise('2.50', { allowZero: false })).toEqual({
+      ok: true,
+      valuePaise: 250,
+    });
+    expect(parseStrictRupeesToPaise('2.555', { allowZero: false }).ok).toBe(false);
+    expect(parseStrictRupeesToPaise('-5', { allowZero: false }).ok).toBe(false);
+    expect(parseStrictRupeesToPaise('0', { allowZero: false }).ok).toBe(false);
+
+    const decRes = await invokeIpc<{ updatedCount: number; skippedCount: number }>(
+      'products:applyRupeePriceChange',
+      {
+        productIds: [dualPriceProductId],
+        target: 'RETAIL',
+        direction: 'DECREASE',
+        amountPaise: 250,
+      },
+    );
+    expect(decRes.ok).toBe(true);
+    const afterDecProd = await invokeIpc<{ retailPricePaise: number | null }>(
+      'products:getById',
+      dualPriceProductId,
+    );
+    if (afterDecProd.ok) expect(afterDecProd.data.retailPricePaise).toBe(6150);
+
+    // Missing retail price is skipped safely; decrease below ₹0.00 is marked as error and rolled back atomically
+    const missingRetailRes = await invokeIpc<{ id: number; name: string; sku: string }>(
+      'products:create',
+      {
+        name: 'Missing Retail Item',
+        sku: 'DP-NORETAIL-01',
+        hsnCode: '4819',
+        unit: 'PCS',
+        purchasePricePaise: 1000,
+        wholesalePricePaise: 2000,
+        wholesaleGstMode: 'EXCLUSIVE',
+        retailPricePaise: null,
+        retailGstMode: 'EXCLUSIVE',
+        gstBps: 1800,
+        stockMilli: 1000,
+        minStockMilli: 500,
+      },
+    );
+    expect(missingRetailRes.ok).toBe(true);
+    const missingRetailId = missingRetailRes.ok ? missingRetailRes.data.id : 0;
+
+    const skipCheck = await invokeIpc<{ updatedCount: number; skippedCount: number }>(
+      'products:applyRupeePriceChange',
+      {
+        productIds: [missingRetailId],
+        target: 'RETAIL',
+        direction: 'INCREASE',
+        amountPaise: 500,
+      },
+    );
+    expect(skipCheck.ok).toBe(true);
+    if (skipCheck.ok) expect(skipCheck.data).toEqual({ updatedCount: 0, skippedCount: 1 });
+
+    // Preview detects SKIPPED_NO_PRICE and ERROR_NEGATIVE cleanly
+    const previewErr = buildRupeePriceChangePreview(
+      [
+        { id: dualPriceProductId, name: 'Dual Item', sku: 'DP-DUAL-01', wholesalePricePaise: 4000, retailPricePaise: 6150 },
+        { id: missingRetailId, name: 'Missing Retail Item', sku: 'DP-NORETAIL-01', wholesalePricePaise: 2000, retailPricePaise: null },
+      ],
+      'BOTH',
+      'DECREASE',
+      5000, // -₹50 would take ₹40 wholesale below ₹0
+    );
+    expect(previewErr.hasErrors).toBe(true);
+    expect(previewErr.rows[0].wholesale.status).toBe('ERROR_NEGATIVE');
+    expect(previewErr.rows[1].retail.status).toBe('SKIPPED_NO_PRICE');
+
+    // Negative decrease over IPC fails atomically (neither Wholesale nor Retail changes!)
+    const negRes = await invokeIpc('products:applyRupeePriceChange', {
+      productIds: [dualPriceProductId, missingRetailId],
+      target: 'WHOLESALE',
+      direction: 'DECREASE',
+      amountPaise: 5000,
+    });
+    expect(negRes.ok).toBe(false);
+    const unchangedMissingRetail = await invokeIpc<{ wholesalePricePaise: number | null }>(
+      'products:getById',
+      missingRetailId,
+    );
+    if (unchangedMissingRetail.ok) {
+      expect(unchangedMissingRetail.data.wholesalePricePaise).toBe(2000);
+    }
+
+    // Restore retail back to 6490 so downstream tests expecting retail change remain accurate
+    await invokeIpc('products:applyRupeePriceChange', {
+      productIds: [dualPriceProductId],
+      target: 'RETAIL',
+      direction: 'INCREASE',
+      amountPaise: 340,
+    });
   });
 
   it('enforces Employee IPC restrictions: blocks line overrides by default, allows finalizing unchanged Admin drafts only, blocks discounts & bulk import, and reconciles Reports', async () => {
@@ -635,18 +742,19 @@ describe('GARUDA PACKS Dual Pricing: Math, RBAC, Bulk Import, Draft Locks & Repo
     });
     expect(empLogin.ok).toBe(true);
 
-    // Employee MUST be blocked from Bulk Price Update / Percentage Change
+    // Employee MUST be blocked from Bulk Price Update / Rupee Price Change
     const empPreview = await invokeIpc('products:previewBulkImport', undefined);
     expect(empPreview.ok).toBe(false);
     if (!empPreview.ok) expect(empPreview.error.code).toBe('FORBIDDEN');
 
-    const empPct = await invokeIpc('products:applyPercentageChange', {
+    const empRupee = await invokeIpc('products:applyRupeePriceChange', {
       productIds: [dualPriceProductId],
       target: 'WHOLESALE',
-      percentChange: -10,
+      direction: 'DECREASE',
+      amountPaise: 500,
     });
-    expect(empPct.ok).toBe(false);
-    if (!empPct.ok) expect(empPct.error.code).toBe('FORBIDDEN');
+    expect(empRupee.ok).toBe(false);
+    if (!empRupee.ok) expect(empRupee.error.code).toBe('FORBIDDEN');
 
     // Employee MUST be blocked from overriding line prices on a new bill (allowEmployeePriceOverride = false)
     const empOverrideNew = await invokeIpc('invoices:save', {

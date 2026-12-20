@@ -4,8 +4,8 @@ import {
   Edit2,
   FileSpreadsheet,
   FolderTree,
+  IndianRupee,
   Package,
-  Percent,
   Plus,
   Power,
   Trash2,
@@ -21,6 +21,12 @@ import {
 } from '@shared/types/api';
 import { formatINR, paiseToDecimalString, rupeesToPaise } from '@shared/utils/currency';
 import { formatGstRate, GstMode } from '@shared/utils/gst';
+import {
+  buildRupeePriceChangePreview,
+  BulkPriceTarget,
+  parseStrictRupeesToPaise,
+  PriceAdjustmentDirection,
+} from '@shared/utils/product-import';
 import { formatQty, milliToQty, qtyToMilli } from '@shared/utils/quantity';
 import { SearchInput } from '../components/common/SearchInput';
 import { BulkProductImportModal } from '../components/products/BulkProductImportModal';
@@ -106,13 +112,14 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   // Bulk Price Update Modal state (Admin only)
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [productImportModalOpen, setProductImportModalOpen] = useState(false);
-  const [bulkTab, setBulkTab] = useState<'import' | 'percent'>('import');
+  const [bulkTab, setBulkTab] = useState<'import' | 'rupee'>('import');
   const [bulkPreview, setBulkPreview] = useState<BulkPriceImportPreviewDTO | null>(null);
   const [bulkPreviewTab, setBulkPreviewTab] = useState<'matched' | 'unmatched' | 'invalid'>('matched');
   const [bulkLoading, setBulkLoading] = useState(false);
   const [bulkApplying, setBulkApplying] = useState(false);
-  const [pctTarget, setPctTarget] = useState<'BOTH' | 'WHOLESALE' | 'RETAIL'>('BOTH');
-  const [pctChangeStr, setPctChangeStr] = useState('5');
+  const [rupeeTarget, setRupeeTarget] = useState<BulkPriceTarget>('BOTH');
+  const [rupeeDirection, setRupeeDirection] = useState<PriceAdjustmentDirection>('INCREASE');
+  const [rupeeAmountStr, setRupeeAmountStr] = useState('5.00');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
@@ -380,40 +387,73 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     }
   };
 
-  const handleApplyPercentageChange = async () => {
-    const pct = Number(pctChangeStr);
+  const selectedProducts = products.filter((p) => selectedIds.includes(p.id));
+  const parsedRupeeAmount = parseStrictRupeesToPaise(rupeeAmountStr, { allowZero: false });
+  const rupeeAmountPaise =
+    parsedRupeeAmount.ok && parsedRupeeAmount.valuePaise !== null
+      ? parsedRupeeAmount.valuePaise
+      : null;
+  const rupeeAmountError =
+    rupeeAmountStr.trim() === ''
+      ? 'Enter a positive rupee amount (e.g. 5 or 2.50)'
+      : !parsedRupeeAmount.ok
+        ? parsedRupeeAmount.reason
+        : parsedRupeeAmount.valuePaise === null
+          ? 'Enter a positive rupee amount (e.g. 5 or 2.50)'
+          : undefined;
+  const rupeePreview = buildRupeePriceChangePreview(
+    selectedProducts,
+    rupeeTarget,
+    rupeeDirection,
+    rupeeAmountPaise,
+  );
+
+  const handleApplyRupeePriceChange = async () => {
     if (selectedIds.length === 0) {
       toast.error('Select products', 'Tick one or more products in the table first.');
       return;
     }
-    if (!Number.isFinite(pct) || pct === 0) {
-      toast.error('Enter a percentage', 'Enter a non-zero percentage (e.g. 5 or -5).');
+    if (!parsedRupeeAmount.ok || parsedRupeeAmount.valuePaise === null) {
+      toast.error('Invalid amount', rupeeAmountError ?? 'Enter a valid rupee amount.');
+      return;
+    }
+    if (rupeePreview.hasErrors) {
+      toast.error(
+        'Price cannot drop below ₹0.00',
+        'Reduce the amount or deselect products whose new price would become negative.',
+      );
+      return;
+    }
+    if (rupeePreview.updatableCount === 0) {
+      toast.info(
+        'Nothing to update',
+        'None of the selected products have a price set for the chosen price list.',
+      );
       return;
     }
     setBulkApplying(true);
     try {
       const res = await unwrapApi(
-        window.api.products.applyPercentageChange({
+        window.api.products.applyRupeePriceChange({
           productIds: selectedIds,
-          target: pctTarget,
-          percentChange: pct,
+          target: rupeeTarget,
+          direction: rupeeDirection,
+          amountPaise: parsedRupeeAmount.valuePaise,
         }),
       );
       toast.success(
         'Prices adjusted',
-        `Updated ${res.updatedCount} product(s)${res.skippedCount > 0 ? `, skipped ${res.skippedCount} missing prices` : ''}.`,
+        `Updated ${res.updatedCount} product(s)${res.skippedCount > 0 ? `, skipped ${res.skippedCount} (no price)` : ''}.`,
       );
       setBulkModalOpen(false);
       setSelectedIds([]);
       await loadData();
     } catch (err) {
-      toast.error('Percentage update failed', err instanceof Error ? err.message : undefined);
+      toast.error('Rupee price update failed', err instanceof Error ? err.message : undefined);
     } finally {
       setBulkApplying(false);
     }
   };
-
-  const selectedProducts = products.filter((p) => selectedIds.includes(p.id));
   const formRetailPaise = form.retailPriceStr.trim() ? rupeesToPaise(form.retailPriceStr) : null;
   const retailBelowPurchase =
     formRetailPaise !== null && formRetailPaise > 0 && formRetailPaise < form.purchasePricePaise;
@@ -439,7 +479,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                 variant="secondary"
                 icon={<Upload strokeWidth={1.75} className="h-[18px] w-[18px] text-olive-primary" />}
                 onClick={() => {
-                  setBulkTab(selectedIds.length > 0 ? 'percent' : 'import');
+                  setBulkTab(selectedIds.length > 0 ? 'rupee' : 'import');
                   setBulkModalOpen(true);
                 }}
               >
@@ -1170,7 +1210,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         variant="danger"
       />
 
-      {/* Admin-Only Bulk Price Update & Percentage Change Modal */}
+      {/* Admin-Only Bulk Price Update & Rupee Price Change Modal */}
       {canBulkPriceUpdate && (
         <BulkProductImportModal
           open={productImportModalOpen}
@@ -1183,7 +1223,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
           open={bulkModalOpen}
           onClose={() => setBulkModalOpen(false)}
           title="Bulk Price Update"
-          subtitle="Import Retail & Wholesale price lists from CSV / Excel (.xlsx) or adjust selected items by percentage."
+          subtitle="Import Retail & Wholesale price lists from CSV / Excel (.xlsx) or adjust selected items by a fixed rupee (₹) amount."
           maxWidthClass="max-w-4xl"
           footer={
             <>
@@ -1198,13 +1238,20 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                   Apply {bulkPreview.matched.length} Matched Updates
                 </Button>
               )}
-              {bulkTab === 'percent' && (
+              {bulkTab === 'rupee' && (
                 <Button
                   loading={bulkApplying}
-                  disabled={selectedProducts.length === 0}
-                  onClick={() => void handleApplyPercentageChange()}
+                  disabled={
+                    selectedProducts.length === 0 ||
+                    rupeeAmountPaise === null ||
+                    rupeePreview.hasErrors ||
+                    rupeePreview.updatableCount === 0
+                  }
+                  onClick={() => void handleApplyRupeePriceChange()}
                 >
-                  Apply % Change ({selectedProducts.length} Items)
+                  {rupeeAmountPaise !== null
+                    ? `Apply ${rupeeDirection === 'INCREASE' ? '+' : '-'}${formatINR(rupeeAmountPaise)} (${rupeePreview.updatableCount} Items)`
+                    : `Apply Price Change (${selectedProducts.length} Items)`}
                 </Button>
               )}
             </>
@@ -1214,12 +1261,12 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             <SegmentedControl
               ariaLabel="Bulk update mode"
               value={bulkTab}
-              onChange={(val) => setBulkTab(val as 'import' | 'percent')}
+              onChange={(val) => setBulkTab(val as 'import' | 'rupee')}
               options={[
                 { value: 'import', label: 'Import CSV / Excel (.xlsx)' },
                 {
-                  value: 'percent',
-                  label: 'Percentage Change',
+                  value: 'rupee',
+                  label: 'Rupee Price Change (₹)',
                   badge: selectedProducts.length > 0 ? selectedProducts.length : undefined,
                 },
               ]}
@@ -1424,33 +1471,79 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               <div className="space-y-4">
                 {selectedProducts.length === 0 ? (
                   <EmptyState
-                    icon={<Percent strokeWidth={1.75} className="h-[18px] w-[18px]" />}
+                    icon={<IndianRupee strokeWidth={1.75} className="h-[18px] w-[18px]" />}
                     title="No products selected"
                     description="Tick the checkboxes next to products in the table first, then open Bulk Price Update."
                   />
                 ) : (
                   <>
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                       <Select
                         label="Apply To Price List"
-                        value={pctTarget}
-                        onChange={(e) =>
-                          setPctTarget(e.target.value as 'BOTH' | 'WHOLESALE' | 'RETAIL')
-                        }
+                        value={rupeeTarget}
+                        onChange={(e) => setRupeeTarget(e.target.value as BulkPriceTarget)}
                       >
                         <option value="BOTH">Both Retail &amp; Wholesale</option>
                         <option value="WHOLESALE">Wholesale Price Only</option>
                         <option value="RETAIL">Retail Price Only</option>
                       </Select>
+
+                      <div className="space-y-1">
+                        <label className="block text-[12px] font-semibold text-olive-ink">
+                          Direction
+                        </label>
+                        <SegmentedControl
+                          ariaLabel="Price adjustment direction"
+                          value={rupeeDirection}
+                          onChange={(val) => setRupeeDirection(val as PriceAdjustmentDirection)}
+                          options={[
+                            { value: 'INCREASE', label: 'Increase (+)' },
+                            { value: 'DECREASE', label: 'Decrease (-)' },
+                          ]}
+                        />
+                      </div>
+
                       <Input
-                        label="Percentage Change (%)"
-                        type="number"
-                        step="0.01"
-                        value={pctChangeStr}
-                        onChange={(e) => setPctChangeStr(e.target.value)}
-                        hint="Positive to increase (e.g. 5), negative to reduce (e.g. -5)"
+                        label="Amount (₹)"
+                        type="text"
+                        inputMode="decimal"
+                        value={rupeeAmountStr}
+                        onChange={(e) => setRupeeAmountStr(e.target.value)}
+                        error={rupeeAmountError}
+                        placeholder="e.g. 5 or 2.50"
+                        hint={
+                          rupeeAmountPaise !== null
+                            ? `${rupeeDirection === 'INCREASE' ? '+' : '-'}${formatINR(rupeeAmountPaise)} per item`
+                            : undefined
+                        }
                       />
                     </div>
+
+                    {rupeePreview.hasErrors && (
+                      <div className="flex items-start gap-2 rounded-[10px] border border-olive-danger/40 bg-red-50 px-3 py-2 text-[12px] font-medium text-olive-danger">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                        <span>
+                          One or more prices would drop below ₹0.00. Reduce the rupee amount or
+                          deselect those products before applying.
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-olive-muted">
+                      <span>
+                        Previewing <strong>{selectedProducts.length}</strong> selected product(s)
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        <Badge tone="green">Will Update: {rupeePreview.updatableCount}</Badge>
+                        <Badge tone="slate">Skipped (no price): {rupeePreview.skippedCount}</Badge>
+                        {rupeePreview.hasErrors && (
+                          <Badge tone="red">
+                            Errors: {rupeePreview.rows.filter((r) => r.hasError).length}
+                          </Badge>
+                        )}
+                      </div>
+                    </div>
+
                     <div className="max-h-64 overflow-y-auto rounded-[12px] border border-olive-border">
                       <table className="ui-table text-[12px]">
                         <thead>
@@ -1461,33 +1554,49 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                           </tr>
                         </thead>
                         <tbody>
-                          {selectedProducts.map((p) => {
-                            const deltaBps = Math.round((Number(pctChangeStr) || 0) * 100);
-                            const calcNext = (cur: number | null) =>
-                              cur !== null && cur > 0
-                                ? Math.max(1, Math.round((cur * (10000 + deltaBps)) / 10000))
-                                : null;
-                            const nextW =
-                              pctTarget === 'WHOLESALE' || pctTarget === 'BOTH'
-                                ? calcNext(p.wholesalePricePaise)
-                                : p.wholesalePricePaise;
-                            const nextR =
-                              pctTarget === 'RETAIL' || pctTarget === 'BOTH'
-                                ? calcNext(p.retailPricePaise)
-                                : p.retailPricePaise;
+                          {rupeePreview.rows.map((row) => {
+                            const renderCell = (cell: typeof row.wholesale) => {
+                              if (!cell.applicable) {
+                                return (
+                                  <span className="text-olive-muted">
+                                    {cell.oldPaise !== null ? `${formatINR(cell.oldPaise)} (unchanged)` : '—'}
+                                  </span>
+                                );
+                              }
+                              if (cell.status === 'SKIPPED_NO_PRICE') {
+                                return <Badge tone="slate">Skipped (no price)</Badge>;
+                              }
+                              if (cell.status === 'ERROR_NEGATIVE') {
+                                return (
+                                  <span className="inline-flex items-center gap-1.5 font-semibold text-olive-danger">
+                                    {formatINR(cell.oldPaise ?? 0)} →{' '}
+                                    <Badge tone="red">Error (&lt; ₹0.00)</Badge>
+                                  </span>
+                                );
+                              }
+                              if (cell.status === 'UPDATE' && cell.newPaise !== null && cell.oldPaise !== null) {
+                                return (
+                                  <span className="font-medium text-olive-dark">
+                                    {formatINR(cell.oldPaise)} →{' '}
+                                    <strong className="text-olive-primary">{formatINR(cell.newPaise)}</strong>
+                                  </span>
+                                );
+                              }
+                              return (
+                                <span className="text-olive-muted">
+                                  {cell.oldPaise !== null ? formatINR(cell.oldPaise) : '—'}
+                                </span>
+                              );
+                            };
+
                             return (
-                              <tr key={p.id}>
-                                <td className="font-medium text-olive-ink">{p.name}</td>
-                                <td className="text-right tabular-nums">
-                                  {p.wholesalePricePaise !== null
-                                    ? `${formatINR(p.wholesalePricePaise)} → ${formatINR(nextW ?? 0)}`
-                                    : 'Missing (skipped)'}
+                              <tr key={row.productId} className={row.hasError ? 'bg-red-50/40' : undefined}>
+                                <td>
+                                  <p className="font-medium text-olive-ink">{row.name}</p>
+                                  <p className="font-mono text-[11px] text-olive-muted">{row.sku}</p>
                                 </td>
-                                <td className="text-right tabular-nums">
-                                  {p.retailPricePaise !== null
-                                    ? `${formatINR(p.retailPricePaise)} → ${formatINR(nextR ?? 0)}`
-                                    : 'Missing (skipped)'}
-                                </td>
+                                <td className="text-right tabular-nums">{renderCell(row.wholesale)}</td>
+                                <td className="text-right tabular-nums">{renderCell(row.retail)}</td>
                               </tr>
                             );
                           })}

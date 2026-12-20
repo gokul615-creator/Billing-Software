@@ -2,6 +2,11 @@ import { Prisma } from '@prisma/client';
 import { BulkPriceUpdateResultDTO, ProductDTO } from '../../shared/types/api';
 import { toPaiseNumber } from '../../shared/utils/currency';
 import { GstMode } from '../../shared/utils/gst';
+import {
+  BulkPriceTarget,
+  computeRupeeAdjustedCell,
+  PriceAdjustmentDirection,
+} from '../../shared/utils/product-import';
 import { getDb } from '../database/client';
 import { AppServiceError } from '../ipc/utils';
 
@@ -262,17 +267,26 @@ export const productService = {
     return mapProduct(updated);
   },
 
-  async applyPercentageChange(
+  async applyRupeePriceChange(
     input: {
       productIds: number[];
-      target: 'WHOLESALE' | 'RETAIL' | 'BOTH';
-      percentChange: number;
+      target: BulkPriceTarget;
+      direction: PriceAdjustmentDirection;
+      amountPaise: number;
     },
     actor?: { id: number; name: string },
   ): Promise<BulkPriceUpdateResultDTO> {
+    if (!Number.isSafeInteger(input.amountPaise) || input.amountPaise <= 0) {
+      throw new AppServiceError(
+        'VALIDATION_ERROR',
+        'Rupee adjustment amount must be a positive whole number of paise.',
+      );
+    }
+
     const db = getDb();
     const uniqueIds = [...new Set(input.productIds)];
-    const deltaBps = Math.round(input.percentChange * 100);
+    const applyWholesale = input.target === 'WHOLESALE' || input.target === 'BOTH';
+    const applyRetail = input.target === 'RETAIL' || input.target === 'BOTH';
 
     return db.$transaction(async (tx) => {
       const products = await tx.product.findMany({
@@ -283,27 +297,48 @@ export const productService = {
       let skippedCount = 0;
 
       for (const prod of products) {
-        let nextWholesale =
+        const curWholesale =
           prod.wholesalePricePaise !== null ? toPaiseNumber(prod.wholesalePricePaise) : null;
-        let nextRetail =
+        const curRetail =
           prod.retailPricePaise !== null ? toPaiseNumber(prod.retailPricePaise) : null;
-        let touched = false;
 
-        if ((input.target === 'WHOLESALE' || input.target === 'BOTH') && nextWholesale !== null && nextWholesale > 0) {
-          nextWholesale = Math.max(1, Math.round((nextWholesale * (10000 + deltaBps)) / 10000));
-          touched = true;
+        const nextWholesaleCell = computeRupeeAdjustedCell(
+          curWholesale,
+          applyWholesale,
+          input.direction,
+          input.amountPaise,
+        );
+        const nextRetailCell = computeRupeeAdjustedCell(
+          curRetail,
+          applyRetail,
+          input.direction,
+          input.amountPaise,
+        );
+
+        if (nextWholesaleCell.status === 'ERROR_NEGATIVE') {
+          throw new AppServiceError(
+            'INVALID_PRICE',
+            `Wholesale price for "${prod.name}" (${prod.sku}) cannot fall below ₹0.00.`,
+          );
         }
-        if ((input.target === 'RETAIL' || input.target === 'BOTH') && nextRetail !== null && nextRetail > 0) {
-          nextRetail = Math.max(1, Math.round((nextRetail * (10000 + deltaBps)) / 10000));
-          touched = true;
+        if (nextRetailCell.status === 'ERROR_NEGATIVE') {
+          throw new AppServiceError(
+            'INVALID_PRICE',
+            `Retail price for "${prod.name}" (${prod.sku}) cannot fall below ₹0.00.`,
+          );
         }
 
+        const touched =
+          nextWholesaleCell.status === 'UPDATE' || nextRetailCell.status === 'UPDATE';
         if (!touched) {
           skippedCount++;
           continue;
         }
 
+        const nextWholesale = nextWholesaleCell.newPaise;
+        const nextRetail = nextRetailCell.newPaise;
         const syncedSelling = nextWholesale ?? nextRetail ?? toPaiseNumber(prod.sellingPricePaise);
+
         await tx.product.update({
           where: { id: prod.id },
           data: {
