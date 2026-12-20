@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { GST_RATE_SLABS } from '../constants/gst';
+import { ALLOWED_IMPORT_GST_PERCENTS, isForbiddenCategoryName } from '../utils/product-import';
 
 export const idSchema = z.number().int().positive();
 export const paiseSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -433,4 +435,92 @@ export const employeeUpdateSchema = z.object({
 export const employeeResetPasswordSchema = z.object({
   id: idSchema,
   newPassword: passwordSchema,
+});
+
+// Admin Bulk Product & Price-List Import
+const standardAllowedBps = new Set<number>(ALLOWED_IMPORT_GST_PERCENTS.map((p) => p * 100));
+const allAppSlabBps = new Set<number>(GST_RATE_SLABS.map((s) => s.bps));
+
+export const productImportStandardRowSchema = z.object({
+  rowNumber: z.number().int().positive(),
+  action: z.enum(['NEW', 'UPDATE']),
+  existingProductId: idSchema.optional(),
+  sku: z.string().trim().min(1, 'Product code is required').max(60),
+  name: z.string().trim().min(1, 'Product name is required').max(150),
+  categoryName: z.string().trim().max(80).default(''),
+  unit: z.string().trim().min(1, 'Unit is required').max(30),
+  gstBps: z
+    .number()
+    .int()
+    .refine((v) => standardAllowedBps.has(v), 'GST slab must be 0, 5, 12, 18, or 28%'),
+  wholesalePricePaise: z.number().int().positive('Wholesale price must be greater than zero').max(1_000_000_000),
+  wholesaleGstMode: gstModeSchema,
+  retailPricePaise: z
+    .number()
+    .int()
+    .positive('Retail price must be greater than zero when provided')
+    .max(1_000_000_000)
+    .nullable(),
+  retailGstMode: gstModeSchema,
+  purchasePricePaise: paiseSchema.max(1_000_000_000),
+  openingStockMilli: nonNegativeQtyMilliSchema,
+  minStockMilli: nonNegativeQtyMilliSchema,
+  hsnCode: z.string().trim().max(20).optional().default(''),
+});
+
+export const productImportPriceListRowSchema = z.object({
+  rowNumber: z.number().int().positive(),
+  sku: z
+    .string()
+    .trim()
+    .min(1, 'Product code is required')
+    .max(60)
+    .regex(/^[A-Z0-9-]+$/, 'Code may only contain A-Z, 0-9, and -'),
+  name: z.string().trim().min(1, 'Product name is required').max(150),
+  rawCategory: z.string().trim().max(100),
+  targetCategory: z
+    .string()
+    .trim()
+    .min(1, 'Category is required')
+    .max(80)
+    .refine((v) => !isForbiddenCategoryName(v), 'Forbidden placeholder category name'),
+  unit: z.string().trim().min(1, 'Unit is required').max(30),
+  unitConfirmed: z.boolean(),
+  purchasePricePaise: paiseSchema.max(1_000_000_000),
+  wholesalePricePaise: z
+    .number()
+    .int()
+    .positive('Wholesale price must be greater than zero')
+    .max(1_000_000_000),
+  status: z.enum(['WILL_IMPORT', 'ALREADY_EXISTS']),
+  existingProductId: idSchema.optional(),
+});
+
+export const productImportApplySchema = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('STANDARD'),
+    rows: z.array(productImportStandardRowSchema).min(1, 'No valid rows to import'),
+  }),
+  z.object({
+    mode: z.literal('PRICE_LIST'),
+    gstBps: z
+      .number({ required_error: 'Select a GST slab before importing' })
+      .int()
+      .refine((v) => allAppSlabBps.has(v), 'Select a valid GST slab from the list'),
+    updateExistingPrices: z.boolean().default(false),
+    rows: z.array(productImportPriceListRowSchema).min(1, 'No clean rows to import'),
+  }),
+]);
+
+export const exportHeldBackCsvSchema = z.object({
+  rows: z.array(
+    z.object({
+      sr: z.string(),
+      category: z.string(),
+      productSize: z.string(),
+      wholesaleRaw: z.string(),
+      wholesalePaise: z.number().int().nullable(),
+      notes: z.string(),
+    }),
+  ),
 });

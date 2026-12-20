@@ -503,6 +503,118 @@ export interface GstReportDTO {
   }>;
 }
 
+export type ProductImportMode = 'STANDARD' | 'PRICE_LIST';
+
+export interface ProductImportStandardValidRowDTO {
+  rowNumber: number;
+  action: 'NEW' | 'UPDATE';
+  existingProductId?: number;
+  sku: string;
+  name: string;
+  categoryName: string;
+  unit: string;
+  gstBps: number;
+  wholesalePricePaise: number;
+  wholesaleGstMode: GstMode;
+  retailPricePaise: number | null;
+  retailGstMode: GstMode;
+  purchasePricePaise: number;
+  openingStockMilli: number;
+  minStockMilli: number;
+  hsnCode: string;
+  oldValues?: {
+    name: string;
+    categoryName: string | null;
+    unit: string;
+    gstBps: number;
+    wholesalePricePaise: number | null;
+    wholesaleGstMode: GstMode;
+    retailPricePaise: number | null;
+    retailGstMode: GstMode;
+    purchasePricePaise: number;
+    minStockMilli: number;
+    hsnCode: string;
+  };
+}
+
+export interface ProductImportInvalidRowDTO {
+  rowNumber: number;
+  sku: string;
+  name?: string;
+  isDuplicate?: boolean;
+  reason: string;
+}
+
+export interface ProductImportPriceListRowDTO {
+  rowNumber: number;
+  sr: string;
+  rawCategory: string;
+  targetCategory: string;
+  rawProductSize: string;
+  packQty: string;
+  notes: string;
+  name: string;
+  sku: string;
+  unit: string;
+  unitReason: string;
+  needsUnitConfirm: boolean;
+  unitConfirmed: boolean;
+  purchasePricePaise: number;
+  wholesalePricePaise: number;
+  wholesaleGstMode: 'INCLUSIVE';
+  retailPricePaise: null;
+  status: 'WILL_IMPORT' | 'ALREADY_EXISTS';
+  existingProductId?: number;
+  existingWholesalePaise?: number | null;
+  existingPurchasePricePaise?: number;
+  warnings: string[];
+}
+
+export interface ProductImportHeldBackRowDTO {
+  rowNumber: number;
+  sr: string;
+  category: string;
+  productSize: string;
+  wholesaleRaw: string;
+  wholesalePaise: number | null;
+  notes: string;
+  reason: string;
+}
+
+export interface ProductImportCategoryMapDTO {
+  sourceLabel: string;
+  targetCategory: string;
+  rowCount: number;
+  alreadyExistsInDb: boolean;
+}
+
+export interface ProductImportPreviewDTO {
+  filePath: string | null;
+  fileName: string;
+  mode: ProductImportMode;
+  totalRows: number;
+  missingCategories: string[];
+  // STANDARD CSV/XLSX preview collections
+  standardRows: ProductImportStandardValidRowDTO[];
+  // PRICE_LIST workbook preview collections
+  priceListRows: ProductImportPriceListRowDTO[];
+  heldBackRows: ProductImportHeldBackRowDTO[];
+  alreadyExistsRows: ProductImportPriceListRowDTO[];
+  categoryMappings: ProductImportCategoryMapDTO[];
+  // Invalid / error / duplicate rows across either mode
+  invalidRows: ProductImportInvalidRowDTO[];
+}
+
+export interface ProductImportApplyResultDTO {
+  mode: ProductImportMode;
+  createdCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  categoriesCreatedCount: number;
+  openingMovementsCount: number;
+  createdCategories: string[];
+}
+
 export interface BackupLogDTO {
   id: number;
   fileName: string;
@@ -559,6 +671,10 @@ export interface ElectronApi {
     previewBulkImport: (filePath?: string) => Promise<ApiResult<BulkPriceImportPreviewDTO>>;
     applyBulkImport: (payload: unknown) => Promise<ApiResult<BulkPriceUpdateResultDTO>>;
     applyPercentageChange: (payload: unknown) => Promise<ApiResult<BulkPriceUpdateResultDTO>>;
+    downloadImportTemplate: (format?: 'csv' | 'xlsx') => Promise<ApiResult<{ filePath: string | null }>>;
+    previewProductImport: (filePath?: string) => Promise<ApiResult<ProductImportPreviewDTO>>;
+    applyProductImport: (payload: unknown) => Promise<ApiResult<ProductImportApplyResultDTO>>;
+    exportHeldBackCsv: (payload: unknown) => Promise<ApiResult<{ filePath: string | null }>>;
   };
   inventory: {
     adjustStock: (payload: unknown) => Promise<ApiResult<ProductDTO>>;

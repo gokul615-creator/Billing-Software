@@ -37,6 +37,10 @@ const api: ElectronApi = {
     previewBulkImport: (filePath) => ipcRenderer.invoke('products:previewBulkImport', filePath),
     applyBulkImport: (payload) => ipcRenderer.invoke('products:applyBulkImport', payload),
     applyPercentageChange: (payload) => ipcRenderer.invoke('products:applyPercentageChange', payload),
+    downloadImportTemplate: (format) => ipcRenderer.invoke('products:downloadImportTemplate', format),
+    previewProductImport: (filePath) => ipcRenderer.invoke('products:previewProductImport', filePath),
+    applyProductImport: (payload) => ipcRenderer.invoke('products:applyProductImport', payload),
+    exportHeldBackCsv: (payload) => ipcRenderer.invoke('products:exportHeldBackCsv', payload),
   },
   inventory: {
     adjustStock: (payload) => ipcRenderer.invoke('inventory:adjustStock', payload),

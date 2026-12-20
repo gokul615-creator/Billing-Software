@@ -1,5 +1,4 @@
 import { dialog } from 'electron';
-import ExcelJS from 'exceljs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -13,60 +12,7 @@ import { rupeesToPaise, toPaiseNumber } from '../../shared/utils/currency';
 import { GstMode } from '../../shared/utils/gst';
 import { getDb } from '../database/client';
 import { AppServiceError } from '../ipc/utils';
-
-interface RawImportRow {
-  rowNumber: number;
-  cells: string[];
-}
-
-function parseCsvRows(text: string): string[][] {
-  const clean = text.replace(/^\uFEFF/, '');
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < clean.length; i++) {
-    const ch = clean[i];
-    const next = clean[i + 1];
-
-    if (inQuotes) {
-      if (ch === '"' && next === '"') {
-        field += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        field += ch;
-      }
-      continue;
-    }
-
-    if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      row.push(field.trim());
-      field = '';
-    } else if (ch === '\r' && next === '\n') {
-      row.push(field.trim());
-      if (row.some((c) => c !== '')) rows.push(row);
-      row = [];
-      field = '';
-      i++;
-    } else if (ch === '\n' || ch === '\r') {
-      row.push(field.trim());
-      if (row.some((c) => c !== '')) rows.push(row);
-      row = [];
-      field = '';
-    } else {
-      field += ch;
-    }
-  }
-
-  row.push(field.trim());
-  if (row.some((c) => c !== '')) rows.push(row);
-  return rows;
-}
+import { readSpreadsheetData } from '../utils/spreadsheet';
 
 function normalizeHeader(h: string): string {
   return h
@@ -74,63 +20,6 @@ function normalizeHeader(h: string): string {
     .replace(/[()₹]/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
-}
-
-function parseExcelCellValue(val: ExcelJS.CellValue): string {
-  if (val === null || val === undefined) return '';
-  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
-    return String(val).trim();
-  }
-  if (val instanceof Date) {
-    return val.toISOString();
-  }
-  if (typeof val === 'object') {
-    if ('result' in val && val.result !== undefined && val.result !== null) {
-      return String(val.result).trim();
-    }
-    if ('text' in val && typeof val.text === 'string') {
-      return val.text.trim();
-    }
-    if ('richText' in val && Array.isArray(val.richText)) {
-      return val.richText.map((r) => r.text).join('').trim();
-    }
-  }
-  return String(val).trim();
-}
-
-async function readSpreadsheetRows(filePath: string): Promise<RawImportRow[]> {
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext === '.csv') {
-    const text = fs.readFileSync(filePath, 'utf8');
-    return parseCsvRows(text).map((cells, idx) => ({ rowNumber: idx + 1, cells }));
-  }
-
-  if (ext === '.xlsx') {
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.readFile(filePath);
-    const worksheet = workbook.worksheets[0];
-    if (!worksheet) {
-      throw new AppServiceError('INVALID_FILE', 'The Excel workbook does not contain any worksheet.');
-    }
-
-    const rawRows: RawImportRow[] = [];
-    worksheet.eachRow({ includeEmpty: false }, (excelRow, rowNumber) => {
-      const cells: string[] = [];
-      const colCount = Math.max(excelRow.cellCount, excelRow.actualCellCount);
-      for (let c = 1; c <= colCount; c++) {
-        cells.push(parseExcelCellValue(excelRow.getCell(c).value));
-      }
-      if (cells.some((c) => c !== '')) {
-        rawRows.push({ rowNumber, cells });
-      }
-    });
-    return rawRows;
-  }
-
-  throw new AppServiceError(
-    'UNSUPPORTED_FORMAT',
-    'Unsupported file type. Select a .csv or .xlsx price list file.',
-  );
 }
 
 function parsePriceCell(raw: string): { ok: true; valuePaise: number | null } | { ok: false; reason: string } {
@@ -222,7 +111,7 @@ export const priceImportService = {
       throw new AppServiceError('NOT_FOUND', 'Selected price list file was not found.');
     }
 
-    const rawRows = await readSpreadsheetRows(targetPath);
+    const { rows: rawRows } = await readSpreadsheetData(targetPath);
     if (rawRows.length < 2) {
       throw new AppServiceError(
         'EMPTY_FILE',

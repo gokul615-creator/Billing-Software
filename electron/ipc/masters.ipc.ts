@@ -8,8 +8,10 @@ import {
   customerCreateSchema,
   customerListFilterSchema,
   customerUpdateSchema,
+  exportHeldBackCsvSchema,
   idSchema,
   productCreateSchema,
+  productImportApplySchema,
   productListFilterSchema,
   productUpdateSchema,
   supplierCreateSchema,
@@ -18,6 +20,7 @@ import {
 import { categoryService } from '../services/category.service';
 import { customerService } from '../services/customer.service';
 import { priceImportService } from '../services/price-import.service';
+import { productImportService } from '../services/product-import.service';
 import { productService } from '../services/product.service';
 import { settingsService } from '../services/settings.service';
 import { AppServiceError, registerProtectedIpc } from './utils';
@@ -89,6 +92,31 @@ export function registerMasterIpcHandlers(): void {
     bulkPricePercentageSchema,
     (input, user) =>
       productService.applyPercentageChange(input, { id: user.id, name: user.displayName }),
+  );
+  registerProtectedIpc(
+    'products:downloadImportTemplate',
+    'products.bulkPriceUpdate',
+    z.enum(['csv', 'xlsx']).optional().default('csv'),
+    (format) => productImportService.downloadImportTemplate(format),
+  );
+  registerProtectedIpc(
+    'products:previewProductImport',
+    'products.bulkPriceUpdate',
+    z.string().trim().optional(),
+    (filePath) => productImportService.previewProductImport(filePath),
+  );
+  registerProtectedIpc(
+    'products:applyProductImport',
+    'products.bulkPriceUpdate',
+    productImportApplySchema,
+    (input, user) =>
+      productImportService.applyProductImport(input, { id: user.id, name: user.displayName }),
+  );
+  registerProtectedIpc(
+    'products:exportHeldBackCsv',
+    'products.bulkPriceUpdate',
+    exportHeldBackCsvSchema,
+    (input) => productImportService.exportHeldBackCsv(input),
   );
 
   // Customers
