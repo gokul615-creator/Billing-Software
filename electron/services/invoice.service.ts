@@ -99,6 +99,7 @@ export const invoiceService = {
     priceType?: PriceType;
     fromDate?: string;
     toDate?: string;
+    limit?: number;
   }): Promise<SalesInvoiceDTO[]> {
     const db = getDb();
     const search = filter?.search?.trim();
@@ -129,6 +130,7 @@ export const invoiceService = {
       },
       include: { items: true },
       orderBy: [{ invoiceDate: 'desc' }, { id: 'desc' }],
+      ...(filter?.limit ? { take: filter.limit } : {}),
     });
 
     return rows.map(mapInvoice);

@@ -164,4 +164,11 @@ describe('GARUDA PACKS: Dashboard Summary, GST Summary & Stock/Sales Reports', (
     expect(stock.totalCostValuationPaise).toBe(600000);
     expect(stock.totalSellingValuationPaise).toBe(720000);
   });
+
+  it('bounds recent invoices on dashboard summary to at most 8 records', async () => {
+    const limited = await invoiceService.list({ limit: 1 });
+    expect(limited.length).toBeLessThanOrEqual(1);
+    const dash = await dashboardService.getSummary();
+    expect(dash.recentInvoices.length).toBeLessThanOrEqual(8);
+  });
 });

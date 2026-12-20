@@ -24,7 +24,7 @@ export const dashboardService = {
       }),
       productService.list({ activeOnly: true }),
       customerService.list(),
-      invoiceService.list(),
+      invoiceService.list({ limit: 8 }),
     ]);
 
     const lowStockProducts = allProducts
