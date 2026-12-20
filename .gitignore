@@ -10,3 +10,4 @@ release/
 Thumbs.db
 coverage/
 import-data/
+qa-audit/
