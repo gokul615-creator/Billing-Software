@@ -1,37 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { logger } from '../utils/logger';
 
-const DEFAULT_CATEGORIES = [
-  {
-    name: 'Tissue Papers & Napkins',
-    description: 'Facial tissues, paper napkins, kitchen rolls, and table tissues',
-  },
-  {
-    name: 'Paper & Areca Leaf Plates',
-    description: 'Paper plates, eco-friendly areca leaf plates (paakku mattai), and bowls',
-  },
-  {
-    name: 'Disposable Cups & Containers',
-    description: 'Paper cups, plastic/bio cups, food containers, and lids',
-  },
-  {
-    name: 'Aluminium Foil & Cling Film',
-    description: 'Aluminium foil rolls, food-grade cling film, and wrapping sheets',
-  },
-  {
-    name: 'Carry Bags & Packaging Covers',
-    description: 'Paper bags, carry bags, poly covers, and parcel packaging materials',
-  },
-  {
-    name: 'Cake Boxes & Baking Supplies',
-    description: 'Cake boxes, cake boards, baking cups, parchment sheets, and accessories',
-  },
-  {
-    name: 'Other Disposable Products',
-    description: 'Spoons, forks, straws, stirrers, and miscellaneous disposables',
-  },
-];
-
 async function hasColumn(prisma: PrismaClient, table: string, column: string): Promise<boolean> {
   const cols = await prisma.$queryRawUnsafe<Array<{ name: string }>>(`PRAGMA table_info("${table}")`);
   return cols.some((c) => c.name === column);
@@ -86,18 +55,6 @@ export async function ensureDefaultSeedData(prisma: PrismaClient): Promise<void>
         'Thank you for choosing GARUDA PACKS!', 1, 0, 0, 10, CURRENT_TIMESTAMP
       )
     `);
-  }
-
-  const existingCategoryCount = await prisma.category.count();
-  if (existingCategoryCount === 0) {
-    for (const cat of DEFAULT_CATEGORIES) {
-      await prisma.category.upsert({
-        where: { name: cat.name },
-        update: {},
-        create: cat,
-      });
-    }
-    logger.info('Seeded default GARUDA PACKS product categories', { count: DEFAULT_CATEGORIES.length });
   }
 
   const hasCustomerDualCol = await hasColumn(prisma, 'Customer', 'defaultPriceType');
