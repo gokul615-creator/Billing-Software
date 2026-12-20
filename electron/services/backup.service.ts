@@ -56,6 +56,12 @@ async function verifyCandidateBackupFile(candidatePath: string): Promise<void> {
         'Selected file is not a valid GARUDA PACKS database.',
       );
     }
+  } catch (err) {
+    if (err instanceof AppServiceError) throw err;
+    throw new AppServiceError(
+      'CORRUPT_BACKUP',
+      'Selected file is corrupt or not a valid SQLite database.',
+    );
   } finally {
     await probe.$disconnect();
   }
@@ -88,8 +94,15 @@ export const backupService = {
     const db = getDb();
     fs.mkdirSync(options.backupsDir, { recursive: true });
 
-    const fileName = `garuda-packs-${options.type.toLowerCase()}-${timestampTag()}.db`;
-    const targetPath = path.join(options.backupsDir, fileName);
+    const baseName = `garuda-packs-${options.type.toLowerCase()}-${timestampTag()}`;
+    let fileName = `${baseName}.db`;
+    let targetPath = path.join(options.backupsDir, fileName);
+    let seq = 2;
+    while (fs.existsSync(targetPath)) {
+      fileName = `${baseName}-${seq}.db`;
+      targetPath = path.join(options.backupsDir, fileName);
+      seq++;
+    }
 
     await db.$executeRawUnsafe(`VACUUM INTO '${escapeSqliteString(targetPath)}';`);
 
@@ -196,17 +209,33 @@ export const backupService = {
       notes: `Safety snapshot before restoring ${path.basename(sourcePath)}`,
     });
 
+    // Stage restore copy BEFORE touching active DB so an out-of-space/copy error cannot leave DB deleted
+    const stagedPath = `${options.dbPath}.restore-tmp`;
+    try {
+      fs.copyFileSync(sourcePath, stagedPath);
+    } catch (err) {
+      try {
+        if (fs.existsSync(stagedPath)) fs.unlinkSync(stagedPath);
+      } catch {
+        // ignore cleanup error
+      }
+      throw new AppServiceError(
+        'RESTORE_COPY_FAILED',
+        `Unable to stage backup file (check free disk space): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
     await disconnectDatabase();
 
-    // Remove WAL/SHM sidecar files before overwriting active DB
-    for (const suffix of ['', '-wal', '-shm']) {
+    // Remove WAL/SHM sidecar files before atomically replacing active DB
+    for (const suffix of ['-wal', '-shm', '']) {
       const p = `${options.dbPath}${suffix}`;
       if (fs.existsSync(p)) {
         fs.unlinkSync(p);
       }
     }
 
-    fs.copyFileSync(sourcePath, options.dbPath);
+    fs.renameSync(stagedPath, options.dbPath);
 
     const prisma = await initDatabaseClient(options.dbPath);
     await runEmbeddedMigrations(prisma, options.migrationsDir);

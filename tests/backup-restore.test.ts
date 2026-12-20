@@ -58,4 +58,18 @@ describe('Phase 6: Atomic SQLite Backup & Verified Restore', () => {
     expect(cats.some((c) => c.name === 'Before Backup Category')).toBe(true);
     expect(cats.some((c) => c.name === 'After Backup Category')).toBe(false);
   });
+
+  it('handles rapid back-to-back backups in the same second and rejects corrupt backup files cleanly', async () => {
+    const b1 = await backupService.createBackup({ backupsDir, type: 'MANUAL', notes: 'Rapid 1' });
+    const b2 = await backupService.createBackup({ backupsDir, type: 'MANUAL', notes: 'Rapid 2' });
+    expect(b1.filePath).not.toBe(b2.filePath);
+    expect(fs.existsSync(b1.filePath)).toBe(true);
+    expect(fs.existsSync(b2.filePath)).toBe(true);
+
+    const corruptPath = path.join(tempDir, 'corrupt-test.db');
+    fs.writeFileSync(corruptPath, Buffer.from('corrupt sqlite header'));
+    await expect(
+      backupService.restoreFromFile({ dbPath, backupsDir, migrationsDir, filePath: corruptPath }),
+    ).rejects.toMatchObject({ code: 'CORRUPT_BACKUP' });
+  });
 });
