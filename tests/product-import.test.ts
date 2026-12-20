@@ -453,8 +453,9 @@ describe('GARUDA PACKS Admin Bulk Product & Price-List Import', () => {
     });
     expect(unconfirmedUnits.ok).toBe(false);
 
-    // 3. Employee cannot call import preview or apply!
+    // 3. Employee cannot call any import preview, apply, template, or held-back IPC channel!
     await authService.login({ username: 'staff1', password: 'StaffPassword@123' });
+    const empTemplate = await invokeIpc('products:downloadImportTemplate', 'csv');
     const empPreview = await invokeIpc('products:previewProductImport', fixturePath);
     const empApply = await invokeIpc('products:applyProductImport', {
       mode: 'PRICE_LIST',
@@ -462,8 +463,11 @@ describe('GARUDA PACKS Admin Bulk Product & Price-List Import', () => {
       updateExistingPrices: false,
       rows: preview.data.priceListRows.map((r) => ({ ...r, rawCategory: r.targetCategory, unitConfirmed: true })),
     });
+    const empHeldBack = await invokeIpc('products:exportHeldBackCsv', { rows: [] });
+    expect(empTemplate.ok).toBe(false);
     expect(empPreview.ok).toBe(false);
     expect(empApply.ok).toBe(false);
+    expect(empHeldBack.ok).toBe(false);
     if (!empApply.ok) expect(empApply.error.code).toBe('FORBIDDEN');
 
     // Back to Admin: verify atomic rollback when a failing row is in the PRICE_LIST batch
@@ -512,13 +516,14 @@ describe('GARUDA PACKS Admin Bulk Product & Price-List Import', () => {
       expect(confirmedApply.data.openingMovementsCount).toBe(0);
     }
 
-    // Confirm Retail stays null, Wholesale is INCLUSIVE, no Unlabelled category created
+    // Confirm Retail stays null, Wholesale is INCLUSIVE, sellingPricePaise mirrors Wholesale, no Unlabelled category
     const importedFoil = (await productService.list({ search: 'FOIL-4X6' })).find(
       (p) => p.sku === 'FOIL-4X6',
     )!;
     expect(importedFoil.retailPricePaise).toBeNull();
     expect(importedFoil.retailPriceMissing).toBe(true);
     expect(importedFoil.wholesalePricePaise).toBe(28000);
+    expect(importedFoil.sellingPricePaise).toBe(28000);
     expect(importedFoil.wholesaleGstMode).toBe('INCLUSIVE');
     expect(importedFoil.stockMilli).toBe(0);
 
@@ -565,19 +570,76 @@ describe('GARUDA PACKS Admin Bulk Product & Price-List Import', () => {
       expect(retailBillAttempt.ok).toBe(false);
       if (!retailBillAttempt.ok) {
         expect(retailBillAttempt.error.code).toBe('MISSING_PRICE');
-        expect(retailBillAttempt.error.message).toContain('Retail');
+        expect(retailBillAttempt.error.message).toBe(
+          'Product "Foil Cover 4x6" (FOIL-4X6) does not have a Retail price set.',
+        );
+      }
+
+      // Wholesale-mode billing on the exact same product succeeds cleanly with GST-inclusive extraction
+      const wholesaleBillOk = await invokeIpc<{ grandTotalPaise: number }>('invoices:save', {
+        customerId: custId,
+        invoiceDate: '2026-12-20',
+        priceType: 'WHOLESALE',
+        supplyType: 'INTRA_STATE',
+        finalize: true,
+        extraDiscountPaise: 0,
+        notes: '',
+        terms: '',
+        items: [
+          {
+            productId: importedFoil.id,
+            qtyMilli: 1000,
+            unitPricePaise: 28000,
+            gstMode: 'INCLUSIVE',
+            isPriceOverridden: false,
+            discountBps: 0,
+            discountPaise: 0,
+            gstBps: 500,
+          },
+        ],
+      });
+      expect(wholesaleBillOk.ok).toBe(true);
+      if (wholesaleBillOk.ok) {
+        expect(wholesaleBillOk.data.grandTotalPaise).toBe(28000);
       }
     }
 
-    // Re-run preview on same file -> all 11 appear as ALREADY_EXISTS, zero duplicates!
+    // Re-run preview & apply on same file -> all 11 appear as ALREADY_EXISTS and are skipped with 0 duplicates!
     const rerunPreview = await invokeIpc<{
       priceListRows: unknown[];
-      alreadyExistsRows: Array<{ sku: string }>;
+      alreadyExistsRows: Array<{
+        rowNumber: number;
+        sku: string;
+        name: string;
+        rawCategory: string;
+        targetCategory: string;
+        unit: string;
+        unitConfirmed: boolean;
+        purchasePricePaise: number;
+        wholesalePricePaise: number;
+        status: 'ALREADY_EXISTS';
+      }>;
     }>('products:previewProductImport', fixturePath);
     expect(rerunPreview.ok).toBe(true);
     if (rerunPreview.ok) {
       expect(rerunPreview.data.priceListRows).toHaveLength(0);
       expect(rerunPreview.data.alreadyExistsRows).toHaveLength(11);
+
+      const rerunApply = await invokeIpc<{ createdCount: number; updatedCount: number; skippedCount: number }>(
+        'products:applyProductImport',
+        {
+          mode: 'PRICE_LIST',
+          gstBps: 500,
+          updateExistingPrices: false,
+          rows: rerunPreview.data.alreadyExistsRows,
+        },
+      );
+      expect(rerunApply.ok).toBe(true);
+      if (rerunApply.ok) {
+        expect(rerunApply.data.createdCount).toBe(0);
+        expect(rerunApply.data.updatedCount).toBe(0);
+        expect(rerunApply.data.skippedCount).toBe(11);
+      }
     }
   });
 });
