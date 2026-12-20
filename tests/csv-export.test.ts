@@ -318,4 +318,13 @@ describe('GARUDA PACKS CSV exports: plain decimal amounts, DD/MM/YYYY dates, quo
     const stockRows = parseCsv(fs.readFileSync(stockFile, 'utf8')).slice(1);
     expect(stockRows.some((r) => r[1] === 'கேக் பாக்ஸ் 10", பிரவுன் (50 Pcs)')).toBe(true);
   });
+
+  it('neutralizes CSV formula injection strings while preserving plain numeric negative amounts', () => {
+    expect(escapeCsvCell("=cmd|'/C calc'!A0")).toBe("'=cmd|'/C calc'!A0");
+    expect(escapeCsvCell('+SUM(1,2)')).toBe('"\'+SUM(1,2)"');
+    expect(escapeCsvCell('@HYPERLINK("http://x")')).toBe('"\'@HYPERLINK(""http://x"")"');
+    expect(escapeCsvCell('-cmd')).toBe("'-cmd");
+    expect(escapeCsvCell(-123.45)).toBe('-123.45');
+    expect(escapeCsvCell('-123.45')).toBe('-123.45');
+  });
 });

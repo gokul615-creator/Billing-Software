@@ -1,11 +1,16 @@
 export const UTF8_BOM = '\uFEFF';
 
 /**
- * Escapes a single CSV cell according to RFC 4180:
- * quotes any field containing commas, double quotes, CR, or LF, doubling embedded quotes.
+ * Escapes a single CSV cell according to RFC 4180 and neutralizes
+ * spreadsheet formula injection (`=`, `+`, `-`, `@`, tab, CR) on non-numeric strings.
  */
 export function escapeCsvCell(val: string | number): string {
-  const s = String(val);
+  let s = String(val);
+  if (typeof val !== 'number' && s.length > 0 && !/^-?\d+(?:\.\d+)?$/.test(s.trim())) {
+    if (/^[=+\-@\t\r]/.test(s)) {
+      s = `'${s}`;
+    }
+  }
   if (/[",\n\r]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }
