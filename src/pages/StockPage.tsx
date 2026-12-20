@@ -43,7 +43,6 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
   const [adjProductId, setAdjProductId] = useState('');
   const [adjDirection, setAdjDirection] = useState<'IN' | 'OUT'>('IN');
   const [adjQty, setAdjQty] = useState('1');
-  const [adjReason, setAdjReason] = useState('');
   const [adjSaving, setAdjSaving] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -91,17 +90,12 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
     setAdjProductId(String(target.id));
     setAdjDirection(direction);
     setAdjQty('1');
-    setAdjReason('');
     setAdjustModal(true);
   };
 
   const handleAdjust = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adjProductId) return;
-    if (adjReason.trim().length < 3) {
-      toast.error('Reason required', 'Every manual stock adjustment requires a reason.');
-      return;
-    }
 
     setAdjSaving(true);
     try {
@@ -110,7 +104,6 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
           productId: Number(adjProductId),
           direction: adjDirection,
           qtyMilli: qtyToMilli(adjQty),
-          reason: adjReason.trim(),
         }),
       );
       toast.success('Stock updated', 'Stock quantity and movement history updated.');
@@ -497,9 +490,9 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
       <Modal
         open={adjustModal}
         onClose={() => setAdjustModal(false)}
-        hasUnsavedChanges={Boolean(adjReason.trim())}
+        hasUnsavedChanges={Boolean(adjQty.trim() && adjQty !== '1')}
         title="Manual Stock Adjustment"
-        subtitle="Every manual adjustment requires a reason and is recorded permanently."
+        subtitle="Update stock quantity manually. Recorded permanently in movement history."
         maxWidthClass="max-w-md"
         footer={
           <>
@@ -545,14 +538,6 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
               onChange={(e) => setAdjQty(e.target.value)}
             />
           </div>
-
-          <Input
-            label="Reason"
-            required
-            value={adjReason}
-            onChange={(e) => setAdjReason(e.target.value)}
-            placeholder="e.g. Damaged pack, physical stock count correction"
-          />
         </form>
       </Modal>
     </div>

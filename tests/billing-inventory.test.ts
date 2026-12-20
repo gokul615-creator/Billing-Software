@@ -220,17 +220,34 @@ describe('Phase 3: Billing, Purchases & Inventory Integration', () => {
     });
     expect((await productService.getById(productId)).stockMilli).toBe(6000);
 
+    // Stock IN without reason succeeds and records default "Stock added"
+    await inventoryService.adjustStock({
+      productId,
+      direction: 'IN',
+      qtyMilli: 5000,
+    });
+    expect((await productService.getById(productId)).stockMilli).toBe(11000);
+
+    // Stock OUT without reason succeeds and records default "Stock removed"
+    await inventoryService.adjustStock({
+      productId,
+      direction: 'OUT',
+      qtyMilli: 5000,
+    });
+    expect((await productService.getById(productId)).stockMilli).toBe(6000);
+
     await expect(
       inventoryService.adjustStock({
         productId,
         direction: 'OUT',
         qtyMilli: 10000,
-        reason: 'Invalid write-off',
       }),
     ).rejects.toThrow(/Cannot reduce stock below zero/);
 
     const movements = await inventoryService.listMovements({ productId });
-    expect(movements.length).toBe(6);
+    expect(movements.length).toBe(8);
+    expect(movements[0].reason).toBe('Stock removed');
+    expect(movements[1].reason).toBe('Stock added');
 
     // Verify GARUDA PACKS invoice HTML generation (both A4_GST & A4_COMPACT)
     const settings = await settingsService.get();

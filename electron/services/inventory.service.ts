@@ -10,9 +10,12 @@ export const inventoryService = {
     direction: 'IN' | 'OUT';
     qtyMilli: number;
     unitCostPaise?: number;
-    reason: string;
+    reason?: string;
   }): Promise<ProductDTO> {
     const db = getDb();
+    const trimmedReason = (input.reason ?? '').trim();
+    const effectiveReason =
+      trimmedReason || (input.direction === 'IN' ? 'Stock added' : 'Stock removed');
 
     const updated = await db.$transaction(async (tx) => {
       const [product, settings] = await Promise.all([
@@ -50,7 +53,7 @@ export const inventoryService = {
           referenceType: 'MANUAL',
           referenceId: product.id,
           referenceNumber: product.sku,
-          reason: input.reason,
+          reason: effectiveReason,
         },
       });
 

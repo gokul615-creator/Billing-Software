@@ -198,7 +198,7 @@ export const stockAdjustmentSchema = z.object({
   direction: z.enum(['IN', 'OUT']),
   qtyMilli: qtyMilliSchema,
   unitCostPaise: paiseSchema.optional(),
-  reason: z.string().trim().min(3, 'Adjustment reason is required').max(300),
+  reason: z.string().trim().max(300).optional(),
 });
 
 // Customer
