@@ -1,3 +1,4 @@
+import { getIstCalendarDate } from './ist-date';
 import { QTY_SCALE } from './quantity';
 
 export type SupplyType = 'INTRA_STATE' | 'INTER_STATE';
@@ -246,8 +247,8 @@ export function calculateDocumentTotals(
 }
 
 export function getIndianFinancialYear(date = new Date(), startMonth = 4): string {
-  const year = date.getFullYear();
-  const month = date.getMonth() + 1;
+  const istDay = getIstCalendarDate(date);
+  const [year, month] = istDay.split('-').map(Number);
   const fyStart = month >= startMonth ? year : year - 1;
   const fyEndShort = String((fyStart + 1) % 100).padStart(2, '0');
   return `${fyStart}-${fyEndShort}`;

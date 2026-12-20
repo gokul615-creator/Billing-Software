@@ -15,6 +15,7 @@ import { reportService } from '../electron/services/report.service';
 import { settingsService } from '../electron/services/settings.service';
 import { supplierService } from '../electron/services/supplier.service';
 import { formatINR } from '../shared/utils/currency';
+import { formatDocumentNumber, getIndianFinancialYear } from '../shared/utils/gst';
 import {
   formatIstPeriodKey,
   getIstCalendarDate,
@@ -292,5 +293,17 @@ describe('IST (Asia/Kolkata) calendar day boundaries & Indian currency formattin
     expect(html).toContain('Wholesale');
     expect(html).toContain('table.items-table thead { display: table-header-group; }');
     expect(html).toContain(formatINR(invoice.grandTotalPaise));
+  });
+
+  it('computes Indian financial year using IST calendar date even across April 1 UTC boundary', () => {
+    // 2026-03-31 23:55:00 IST (= 18:25:00 UTC) -> still FY 2025-26
+    const beforeRollover = new Date('2026-03-31T18:25:00.000Z');
+    // 2026-04-01 00:05:00 IST (= 2026-03-31T18:35:00 UTC) -> rolls over to FY 2026-27
+    const afterRollover = new Date('2026-03-31T18:35:00.000Z');
+
+    expect(getIndianFinancialYear(beforeRollover, 4)).toBe('2025-26');
+    expect(getIndianFinancialYear(afterRollover, 4)).toBe('2026-27');
+    expect(formatDocumentNumber('INV', 1, beforeRollover, 4)).toBe('INV/2025-26/0001');
+    expect(formatDocumentNumber('INV', 1, afterRollover, 4)).toBe('INV/2026-27/0001');
   });
 });
