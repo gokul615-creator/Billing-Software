@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { PaymentDTO } from '../../shared/types/api';
 import { formatINR, toPaiseNumber } from '../../shared/utils/currency';
 import { formatDocumentNumber } from '../../shared/utils/gst';
+import { getIstDayEnd, getIstDayStart } from '../../shared/utils/ist-date';
 import { getDb } from '../database/client';
 import { AppServiceError } from '../ipc/utils';
 
@@ -84,8 +85,8 @@ export const paymentService = {
         ...(filter?.fromDate || filter?.toDate
           ? {
               paymentDate: {
-                ...(filter.fromDate ? { gte: new Date(`${filter.fromDate.slice(0, 10)}T00:00:00.000Z`) } : {}),
-                ...(filter.toDate ? { lte: new Date(`${filter.toDate.slice(0, 10)}T23:59:59.999Z`) } : {}),
+                ...(filter.fromDate ? { gte: getIstDayStart(filter.fromDate) } : {}),
+                ...(filter.toDate ? { lte: getIstDayEnd(filter.toDate) } : {}),
               },
             }
           : {}),

@@ -8,6 +8,7 @@ import { ensureDefaultSeedData } from '../electron/database/seed';
 import { customerService } from '../electron/services/customer.service';
 import { dashboardService } from '../electron/services/dashboard.service';
 import { invoiceService } from '../electron/services/invoice.service';
+import { paymentService } from '../electron/services/payment.service';
 import { buildGstInvoiceHtml } from '../electron/services/pdf.service';
 import { productService } from '../electron/services/product.service';
 import { purchaseService } from '../electron/services/purchase.service';
@@ -305,5 +306,30 @@ describe('IST (Asia/Kolkata) calendar day boundaries & Indian currency formattin
     expect(getIndianFinancialYear(afterRollover, 4)).toBe('2026-27');
     expect(formatDocumentNumber('INV', 1, beforeRollover, 4)).toBe('INV/2025-26/0001');
     expect(formatDocumentNumber('INV', 1, afterRollover, 4)).toBe('INV/2026-27/0001');
+  });
+
+  it('filters payment history using IST day boundaries rather than UTC midnight', async () => {
+    await paymentService.create({
+      partyType: 'CUSTOMER',
+      customerId,
+      paymentDate: `${todayIst}T01:00:00+05:30`,
+      amountPaise: 5000,
+      paymentMode: 'UPI',
+      referenceNo: 'IST-BOUNDARY-PAY',
+      notes: '',
+      allocations: [],
+    });
+
+    const todayPayments = await paymentService.list({
+      fromDate: todayIst,
+      toDate: todayIst,
+    });
+    expect(todayPayments.some((p) => p.referenceNo === 'IST-BOUNDARY-PAY')).toBe(true);
+
+    const yesterdayPayments = await paymentService.list({
+      fromDate: yesterdayIst,
+      toDate: yesterdayIst,
+    });
+    expect(yesterdayPayments.some((p) => p.referenceNo === 'IST-BOUNDARY-PAY')).toBe(false);
   });
 });
