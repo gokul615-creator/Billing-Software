@@ -23,6 +23,7 @@ import { formatINR, paiseToDecimalString, rupeesToPaise } from '@shared/utils/cu
 import { formatGstRate, GstMode } from '@shared/utils/gst';
 import { formatQty, milliToQty, qtyToMilli } from '@shared/utils/quantity';
 import { SearchInput } from '../components/common/SearchInput';
+import { BulkProductImportModal } from '../components/products/BulkProductImportModal';
 import { Badge, StatusBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -104,6 +105,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   // Bulk Price Update Modal state (Admin only)
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [productImportModalOpen, setProductImportModalOpen] = useState(false);
   const [bulkTab, setBulkTab] = useState<'import' | 'percent'>('import');
   const [bulkPreview, setBulkPreview] = useState<BulkPriceImportPreviewDTO | null>(null);
   const [bulkPreviewTab, setBulkPreviewTab] = useState<'matched' | 'unmatched' | 'invalid'>('matched');
@@ -423,6 +425,15 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         subtitle="Manage disposable products, packaging items, baking supplies, Retail & Wholesale prices, GST slabs, and stock alerts."
         actions={
           <>
+            {canBulkPriceUpdate && (
+              <Button
+                variant="secondary"
+                icon={<FileSpreadsheet strokeWidth={1.75} className="h-[18px] w-[18px] text-olive-primary" />}
+                onClick={() => setProductImportModalOpen(true)}
+              >
+                Import Products
+              </Button>
+            )}
             {canBulkPriceUpdate && (
               <Button
                 variant="secondary"
@@ -1160,6 +1171,13 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       />
 
       {/* Admin-Only Bulk Price Update & Percentage Change Modal */}
+      {canBulkPriceUpdate && (
+        <BulkProductImportModal
+          open={productImportModalOpen}
+          onClose={() => setProductImportModalOpen(false)}
+          onImported={loadData}
+        />
+      )}
       {canBulkPriceUpdate && (
         <Modal
           open={bulkModalOpen}
