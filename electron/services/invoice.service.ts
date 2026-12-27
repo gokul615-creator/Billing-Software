@@ -13,6 +13,12 @@ import {
 import { formatQty } from '../../shared/utils/quantity';
 import { getIstDayEnd, getIstDayStart } from '../../shared/utils/ist-date';
 import { getDb } from '../database/client';
+import {
+  allocateNextSequence,
+  lockInvoicesForUpdate,
+  lockProductsForUpdate,
+  withPgRetry,
+} from '../database/concurrency';
 import { AppServiceError } from '../ipc/utils';
 
 type InvoiceWithItems = Prisma.SalesInvoiceGetPayload<{
@@ -151,6 +157,7 @@ export const invoiceService = {
   async save(
     input: {
       id?: number;
+      expectedUpdatedAt?: string;
       customerId: number;
       invoiceDate: string;
       dueDate?: string | null;
@@ -196,7 +203,8 @@ export const invoiceService = {
     const invoiceDate = new Date(input.invoiceDate);
     const dueDate = input.dueDate ? new Date(input.dueDate) : null;
 
-    const saved = await db.$transaction(async (tx) => {
+    const saved = await withPgRetry(() =>
+      db.$transaction(async (tx) => {
       const settings = await tx.businessSettings.upsert({
         where: { id: 1 },
         update: {},
@@ -210,6 +218,7 @@ export const invoiceService = {
 
       let existingDraft: InvoiceWithItems | null = null;
       if (input.id) {
+        await lockInvoicesForUpdate(tx, [input.id]);
         existingDraft = await tx.salesInvoice.findUnique({
           where: { id: input.id },
           include: { items: true },
@@ -223,9 +232,19 @@ export const invoiceService = {
             'Finalized or cancelled invoices cannot be edited.',
           );
         }
+        if (
+          input.expectedUpdatedAt &&
+          existingDraft.updatedAt.toISOString() !== input.expectedUpdatedAt
+        ) {
+          throw new AppServiceError(
+            'CONFLICT',
+            'This draft invoice was modified or finalized by another user. Please reload and try again.',
+          );
+        }
       }
 
       const productIds = [...new Set(input.items.map((i) => i.productId))];
+      await lockProductsForUpdate(tx, productIds);
       const products = await tx.product.findMany({ where: { id: { in: productIds } } });
       const productMap = new Map(products.map((p) => [p.id, p]));
 
@@ -390,17 +409,13 @@ export const invoiceService = {
 
       let invoiceNumber: string;
       if (input.finalize) {
-        const seq = settings.nextInvoiceNumber;
+        const seq = await allocateNextSequence(tx, 'nextInvoiceNumber');
         invoiceNumber = formatDocumentNumber(
           settings.invoicePrefix,
           seq,
           invoiceDate,
           settings.financialYearStartMonth,
         );
-        await tx.businessSettings.update({
-          where: { id: 1 },
-          data: { nextInvoiceNumber: seq + 1 },
-        });
       } else {
         invoiceNumber = input.id
           ? (await tx.salesInvoice.findUniqueOrThrow({ where: { id: input.id } })).invoiceNumber
@@ -552,18 +567,13 @@ export const invoiceService = {
         }
 
         if (initPayAmount > 0 && input.initialPayment) {
-          const freshSettings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-          const paySeq = freshSettings.nextPaymentNumber;
+          const paySeq = await allocateNextSequence(tx, 'nextPaymentNumber');
           const receiptNumber = formatDocumentNumber(
-            freshSettings.paymentPrefix,
+            settings.paymentPrefix,
             paySeq,
             invoiceDate,
-            freshSettings.financialYearStartMonth,
+            settings.financialYearStartMonth,
           );
-          await tx.businessSettings.update({
-            where: { id: 1 },
-            data: { nextPaymentNumber: paySeq + 1 },
-          });
 
           await tx.payment.create({
             data: {
@@ -592,7 +602,8 @@ export const invoiceService = {
       }
 
       return invoiceRecord;
-    });
+      }),
+    );
 
     return mapInvoice(saved);
   },
@@ -602,7 +613,9 @@ export const invoiceService = {
     actor?: { id: number; name: string },
   ): Promise<SalesInvoiceDTO> {
     const db = getDb();
-    const updated = await db.$transaction(async (tx) => {
+    const updated = await withPgRetry(() =>
+      db.$transaction(async (tx) => {
+      await lockInvoicesForUpdate(tx, [input.id]);
       const invoice = await tx.salesInvoice.findUnique({
         where: { id: input.id },
         include: { items: true },
@@ -619,6 +632,11 @@ export const invoiceService = {
           'Void linked customer payment receipt(s) first before cancelling this invoice.',
         );
       }
+
+      await lockProductsForUpdate(
+        tx,
+        invoice.items.map((item) => item.productId),
+      );
 
       for (const item of invoice.items) {
         const prod = await tx.product.findUniqueOrThrow({ where: { id: item.productId } });
@@ -653,7 +671,8 @@ export const invoiceService = {
         },
         include: { items: true },
       });
-    });
+      }),
+    );
 
     return mapInvoice(updated);
   },

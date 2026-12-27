@@ -1,6 +1,7 @@
 import { ProductDTO, StockMovementDTO } from '../../shared/types/api';
 import { toPaiseNumber } from '../../shared/utils/currency';
 import { getDb } from '../database/client';
+import { lockProductsForUpdate, withPgRetry } from '../database/concurrency';
 import { AppServiceError } from '../ipc/utils';
 import { mapProduct } from './product.service';
 
@@ -17,7 +18,9 @@ export const inventoryService = {
     const effectiveReason =
       trimmedReason || (input.direction === 'IN' ? 'Stock added' : 'Stock removed');
 
-    const updated = await db.$transaction(async (tx) => {
+    const updated = await withPgRetry(() =>
+      db.$transaction(async (tx) => {
+      await lockProductsForUpdate(tx, [input.productId]);
       const [product, settings] = await Promise.all([
         tx.product.findUnique({ where: { id: input.productId } }),
         tx.businessSettings.findUnique({ where: { id: 1 } }),
@@ -58,7 +61,8 @@ export const inventoryService = {
       });
 
       return nextProduct;
-    });
+      }),
+    );
 
     return mapProduct(updated);
   },

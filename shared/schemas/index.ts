@@ -257,6 +257,7 @@ export const invoiceLineInputSchema = z.object({
 
 export const invoiceCreateSchema = z.object({
   id: idSchema.optional(),
+  expectedUpdatedAt: z.string().datetime().optional(),
   customerId: idSchema,
   invoiceDate: isoDateSchema,
   dueDate: isoDateSchema.nullable().optional(),
@@ -305,6 +306,7 @@ export const purchaseLineInputSchema = z.object({
 
 export const purchaseCreateSchema = z.object({
   id: idSchema.optional(),
+  expectedUpdatedAt: z.string().datetime().optional(),
   supplierId: idSchema.optional(),
   supplierInvoiceNo: z.string().trim().max(80).optional().default(''),
   purchaseDate: isoDateSchema,
@@ -409,15 +411,19 @@ export const passwordSchema = z
   .min(6, 'Password must be at least 6 characters')
   .max(128, 'Password is too long');
 
+export const clientTypeSchema = z.enum(['DESKTOP', 'MOBILE_PWA', 'MOBILE_APK']);
+
 export const authSetupAdminSchema = z.object({
   username: usernameSchema,
   displayName: z.string().trim().min(2, 'Display name is required').max(80),
   password: passwordSchema,
+  clientType: clientTypeSchema.optional().default('DESKTOP'),
 });
 
 export const authLoginSchema = z.object({
   username: z.string().trim().min(1, 'Username is required').max(60),
   password: z.string().min(1, 'Password is required').max(128),
+  clientType: clientTypeSchema.optional().default('DESKTOP'),
 });
 
 export const employeeCreateSchema = z.object({

@@ -8,6 +8,7 @@ import {
   PriceAdjustmentDirection,
 } from '../../shared/utils/product-import';
 import { getDb } from '../database/client';
+import { lockProductsForUpdate, withPgRetry } from '../database/concurrency';
 import { AppServiceError } from '../ipc/utils';
 
 type ProductWithCategory = Prisma.ProductGetPayload<{
@@ -288,7 +289,9 @@ export const productService = {
     const applyWholesale = input.target === 'WHOLESALE' || input.target === 'BOTH';
     const applyRetail = input.target === 'RETAIL' || input.target === 'BOTH';
 
-    return db.$transaction(async (tx) => {
+    return withPgRetry(() =>
+      db.$transaction(async (tx) => {
+      await lockProductsForUpdate(tx, uniqueIds);
       const products = await tx.product.findMany({
         where: { id: { in: uniqueIds } },
       });
@@ -352,7 +355,8 @@ export const productService = {
       }
 
       return { updatedCount, skippedCount };
-    });
+      }),
+    );
   },
 
   async toggleActive(id: number, isActive: boolean): Promise<ProductDTO> {

@@ -10,6 +10,69 @@ import { logger } from '../utils/logger';
 import { hashPassword, verifyPassword } from './password';
 
 const SESSION_DURATION_MS = 12 * 60 * 60 * 1000; // 12 hours
+const MAX_FAILED_LOGIN_ATTEMPTS = 5;
+const LOGIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_LOCKOUT_DURATION_MS = 5 * 60 * 1000;
+
+export type SessionClientType = 'DESKTOP' | 'MOBILE_PWA' | 'MOBILE_APK';
+
+interface LoginAttemptBucket {
+  count: number;
+  windowStartMs: number;
+  lockedUntilMs: number;
+}
+
+const failedLoginBuckets = new Map<string, LoginAttemptBucket>();
+
+function assertLoginNotRateLimited(keys: string[]): void {
+  const now = Date.now();
+  for (const key of keys) {
+    const bucket = failedLoginBuckets.get(key);
+    if (!bucket) continue;
+    if (bucket.lockedUntilMs > now) {
+      const waitSec = Math.max(1, Math.ceil((bucket.lockedUntilMs - now) / 1000));
+      throw new AppServiceError(
+        'RATE_LIMITED',
+        `Too many failed login attempts. Try again in ${waitSec}s.`,
+      );
+    }
+    if (now - bucket.windowStartMs > LOGIN_ATTEMPT_WINDOW_MS) {
+      failedLoginBuckets.delete(key);
+    }
+  }
+}
+
+function recordFailedLoginAttempt(keys: string[]): void {
+  const now = Date.now();
+  for (const key of keys) {
+    const existing = failedLoginBuckets.get(key);
+    if (!existing || now - existing.windowStartMs > LOGIN_ATTEMPT_WINDOW_MS) {
+      failedLoginBuckets.set(key, { count: 1, windowStartMs: now, lockedUntilMs: 0 });
+      continue;
+    }
+    const nextCount = existing.count + 1;
+    failedLoginBuckets.set(key, {
+      count: nextCount,
+      windowStartMs: existing.windowStartMs,
+      lockedUntilMs: nextCount >= MAX_FAILED_LOGIN_ATTEMPTS ? now + LOGIN_LOCKOUT_DURATION_MS : 0,
+    });
+  }
+}
+
+function resetFailedLoginAttempts(keys: string[]): void {
+  for (const key of keys) {
+    failedLoginBuckets.delete(key);
+  }
+}
+
+export function clearLoginRateLimits(): void {
+  failedLoginBuckets.clear();
+}
+
+function normalizeClientType(raw?: string): SessionClientType {
+  if (raw === 'MOBILE_PWA' || raw === 'MOBILE_APK') return raw;
+  return 'DESKTOP';
+}
 
 // Session secret lives strictly inside the Electron main process, never in renderer JS or localStorage.
 let activeRawToken: string | null = null;
@@ -126,26 +189,54 @@ export const authService = {
     activeRawToken = null;
   },
 
+  async authenticateToken(rawToken: string): Promise<{
+    user: AuthUserDTO;
+    clientType: SessionClientType;
+    sessionId: number;
+  } | null> {
+    if (!rawToken || rawToken.length < 16) return null;
+    const db = getDb();
+    const tokenHash = hashToken(rawToken);
+    const session = await db.userSession.findUnique({
+      where: { tokenHash },
+      include: { user: true },
+    });
+
+    const now = new Date();
+    if (!session || session.revokedAt || session.expiresAt <= now || !session.user.isActive) {
+      return null;
+    }
+
+    if (now.getTime() - session.lastSeenAt.getTime() > 60_000) {
+      await db.userSession
+        .updateMany({
+          where: { id: session.id, revokedAt: null },
+          data: { lastSeenAt: now },
+        })
+        .catch(() => {});
+    }
+
+    return {
+      user: mapAuthUser(session.user),
+      clientType: normalizeClientType(session.clientType),
+      sessionId: session.id,
+    };
+  },
+
   async getCurrentUser(): Promise<AuthUserDTO | null> {
     if (!activeRawToken) {
       activeRawToken = loadPersistedSessionToken();
     }
     if (!activeRawToken) return null;
 
-    const db = getDb();
-    const tokenHash = hashToken(activeRawToken);
-    const session = await db.userSession.findUnique({
-      where: { tokenHash },
-      include: { user: true },
-    });
-
-    if (!session || session.revokedAt || session.expiresAt <= new Date() || !session.user.isActive) {
+    const authed = await this.authenticateToken(activeRawToken);
+    if (!authed) {
       activeRawToken = null;
       persistSessionToken(null);
       return null;
     }
 
-    return mapAuthUser(session.user);
+    return authed.user;
   },
 
   async requireAuthenticatedUser(): Promise<AuthUserDTO> {
@@ -156,23 +247,32 @@ export const authService = {
     return user;
   },
 
-  async getStatus(): Promise<AuthStatusDTO> {
+  async getStatus(rawToken?: string): Promise<AuthStatusDTO> {
     const db = getDb();
     const userCount = await db.user.count();
-    const user = userCount === 0 ? null : await this.getCurrentUser();
+    if (userCount === 0) {
+      return { needsInitialSetup: true, user: null };
+    }
+    if (rawToken !== undefined) {
+      const authed = rawToken ? await this.authenticateToken(rawToken) : null;
+      return { needsInitialSetup: false, user: authed?.user ?? null };
+    }
+    const user = await this.getCurrentUser();
     return {
-      needsInitialSetup: userCount === 0,
+      needsInitialSetup: false,
       user,
     };
   },
 
-  async setupInitialAdmin(input: {
+  async setupInitialAdminForSession(input: {
     username: string;
     displayName: string;
     password: string;
-  }): Promise<AuthUserDTO> {
+    clientType?: SessionClientType;
+  }): Promise<{ user: AuthUserDTO; token: string; clientType: SessionClientType }> {
     const db = getDb();
     const normalizedUsername = input.username.trim().toLowerCase();
+    const clientType = normalizeClientType(input.clientType);
 
     const { user, rawToken } = await db.$transaction(async (tx) => {
       const existingCount = await tx.user.count();
@@ -199,6 +299,7 @@ export const authService = {
         data: {
           tokenHash: hashToken(token),
           userId: created.id,
+          clientType,
           expiresAt: new Date(Date.now() + SESSION_DURATION_MS),
         },
       });
@@ -206,18 +307,43 @@ export const authService = {
       return { user: created, rawToken: token };
     });
 
-    activeRawToken = rawToken;
-    persistSessionToken(rawToken);
-    logger.info('Initial ADMIN user created', { username: user.username });
-    return mapAuthUser(user);
+    logger.info('Initial ADMIN user created', { username: user.username, clientType });
+    return { user: mapAuthUser(user), token: rawToken, clientType };
   },
 
-  async login(input: { username: string; password: string }): Promise<AuthUserDTO> {
+  async setupInitialAdmin(input: {
+    username: string;
+    displayName: string;
+    password: string;
+    clientType?: SessionClientType;
+  }): Promise<AuthUserDTO> {
+    const { user, token } = await this.setupInitialAdminForSession(input);
+    activeRawToken = token;
+    persistSessionToken(token);
+    return user;
+  },
+
+  async loginForSession(input: {
+    username: string;
+    password: string;
+    clientType?: SessionClientType;
+    rateLimitKey?: string;
+    revokePreviousToken?: string;
+  }): Promise<{ user: AuthUserDTO; token: string; clientType: SessionClientType }> {
     const db = getDb();
     const normalizedUsername = input.username.trim().toLowerCase();
+    const clientType = normalizeClientType(input.clientType);
+    const limitKeys = [`user:${normalizedUsername}`];
+    if (input.rateLimitKey) {
+      limitKeys.push(`ip:${input.rateLimitKey}`);
+    }
+
+    assertLoginNotRateLimited(limitKeys);
+
     const user = await db.user.findUnique({ where: { username: normalizedUsername } });
 
     if (!user || !verifyPassword(input.password, user.passwordHash)) {
+      recordFailedLoginAttempt(limitKeys);
       throw new AppServiceError('INVALID_CREDENTIALS', 'Invalid username or password.');
     }
 
@@ -228,12 +354,13 @@ export const authService = {
       );
     }
 
+    resetFailedLoginAttempts(limitKeys);
+
     const token = crypto.randomBytes(32).toString('hex');
     await db.$transaction(async (tx) => {
-      // Revoke previous active sessions for clean single-desktop-session control
-      if (activeRawToken) {
+      if (input.revokePreviousToken) {
         await tx.userSession.updateMany({
-          where: { tokenHash: hashToken(activeRawToken), revokedAt: null },
+          where: { tokenHash: hashToken(input.revokePreviousToken), revokedAt: null },
           data: { revokedAt: new Date() },
         });
       }
@@ -247,25 +374,43 @@ export const authService = {
         data: {
           tokenHash: hashToken(token),
           userId: user.id,
+          clientType,
           expiresAt: new Date(Date.now() + SESSION_DURATION_MS),
         },
       });
     });
 
-    activeRawToken = token;
-    persistSessionToken(token);
-    logger.info('User authenticated', { userId: user.id, role: user.role });
-    return mapAuthUser(user);
+    logger.info('User authenticated', { userId: user.id, role: user.role, clientType });
+    return { user: mapAuthUser(user), token, clientType };
   },
 
-  async logout(): Promise<{ loggedOut: boolean }> {
+  async login(input: {
+    username: string;
+    password: string;
+    clientType?: SessionClientType;
+  }): Promise<AuthUserDTO> {
+    const { user, token } = await this.loginForSession({
+      ...input,
+      revokePreviousToken: activeRawToken ?? undefined,
+    });
+    activeRawToken = token;
+    persistSessionToken(token);
+    return user;
+  },
+
+  async logoutToken(rawToken?: string | null): Promise<{ loggedOut: boolean }> {
     const db = getDb();
-    if (activeRawToken) {
+    if (rawToken) {
       await db.userSession.updateMany({
-        where: { tokenHash: hashToken(activeRawToken), revokedAt: null },
+        where: { tokenHash: hashToken(rawToken), revokedAt: null },
         data: { revokedAt: new Date() },
       });
     }
+    return { loggedOut: true };
+  },
+
+  async logout(): Promise<{ loggedOut: boolean }> {
+    await this.logoutToken(activeRawToken);
     activeRawToken = null;
     persistSessionToken(null);
     return { loggedOut: true };

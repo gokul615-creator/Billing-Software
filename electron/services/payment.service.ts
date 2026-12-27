@@ -4,6 +4,13 @@ import { formatINR, toPaiseNumber } from '../../shared/utils/currency';
 import { formatDocumentNumber } from '../../shared/utils/gst';
 import { getIstDayEnd, getIstDayStart } from '../../shared/utils/ist-date';
 import { getDb } from '../database/client';
+import {
+  allocateNextSequence,
+  lockInvoicesForUpdate,
+  lockPaymentsForUpdate,
+  lockPurchasesForUpdate,
+  withPgRetry,
+} from '../database/concurrency';
 import { AppServiceError } from '../ipc/utils';
 
 type PaymentWithDetails = Prisma.PaymentGetPayload<{
@@ -153,7 +160,8 @@ export const paymentService = {
       );
     }
 
-    const created = await db.$transaction(async (tx) => {
+    const created = await withPgRetry(() =>
+      db.$transaction(async (tx) => {
       if (input.partyType === 'CUSTOMER') {
         if (!input.customerId) {
           throw new AppServiceError('VALIDATION_ERROR', 'Customer is required');
@@ -198,6 +206,18 @@ export const paymentService = {
         purchaseId: number | null;
         allocatedPaise: bigint;
       }> = [];
+
+      if (input.partyType === 'CUSTOMER') {
+        await lockInvoicesForUpdate(
+          tx,
+          input.allocations.map((a) => a.invoiceId ?? 0),
+        );
+      } else {
+        await lockPurchasesForUpdate(
+          tx,
+          input.allocations.map((a) => a.purchaseId ?? 0),
+        );
+      }
 
       for (const alloc of input.allocations) {
         if (input.partyType === 'CUSTOMER') {
@@ -274,17 +294,13 @@ export const paymentService = {
         update: {},
         create: { id: 1 },
       });
-      const seq = settings.nextPaymentNumber;
+      const seq = await allocateNextSequence(tx, 'nextPaymentNumber');
       const receiptNumber = formatDocumentNumber(
         settings.paymentPrefix,
         seq,
         paymentDate,
         settings.financialYearStartMonth,
       );
-      await tx.businessSettings.update({
-        where: { id: 1 },
-        data: { nextPaymentNumber: seq + 1 },
-      });
 
       return tx.payment.create({
         data: {
@@ -315,7 +331,8 @@ export const paymentService = {
           },
         },
       });
-    });
+      }),
+    );
 
     return mapPayment(created, { redactSupplier: options?.redactSupplier });
   },
@@ -326,7 +343,9 @@ export const paymentService = {
   ): Promise<PaymentDTO> {
     const db = getDb();
 
-    const voided = await db.$transaction(async (tx) => {
+    const voided = await withPgRetry(() =>
+      db.$transaction(async (tx) => {
+      await lockPaymentsForUpdate(tx, [input.id]);
       const payment = await tx.payment.findUnique({
         where: { id: input.id },
         include: { allocations: true },
@@ -337,6 +356,15 @@ export const paymentService = {
       if (payment.status !== 'ACTIVE') {
         throw new AppServiceError('INVALID_STATE', 'Payment has already been voided.');
       }
+
+      await lockInvoicesForUpdate(
+        tx,
+        payment.allocations.map((a) => a.invoiceId ?? 0),
+      );
+      await lockPurchasesForUpdate(
+        tx,
+        payment.allocations.map((a) => a.purchaseId ?? 0),
+      );
 
       for (const alloc of payment.allocations) {
         const amt = toPaiseNumber(alloc.allocatedPaise);
@@ -386,7 +414,8 @@ export const paymentService = {
           },
         },
       });
-    });
+      }),
+    );
 
     return mapPayment(voided, { redactSupplier: options?.redactSupplier });
   },

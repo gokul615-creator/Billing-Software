@@ -9,6 +9,12 @@ import {
 } from '../../shared/utils/gst';
 import { getIstDayEnd, getIstDayStart } from '../../shared/utils/ist-date';
 import { getDb } from '../database/client';
+import {
+  allocateNextSequence,
+  lockProductsForUpdate,
+  lockPurchasesForUpdate,
+  withPgRetry,
+} from '../database/concurrency';
 import { AppServiceError } from '../ipc/utils';
 
 type PurchaseWithItems = Prisma.PurchaseGetPayload<{
@@ -131,6 +137,7 @@ export const purchaseService = {
   async save(
     input: {
       id?: number;
+      expectedUpdatedAt?: string;
       supplierId?: number;
       supplierInvoiceNo: string;
       purchaseDate: string;
@@ -160,7 +167,8 @@ export const purchaseService = {
     const purchaseDate = new Date(input.purchaseDate);
     const dueDate = input.dueDate ? new Date(input.dueDate) : null;
 
-    const saved = await db.$transaction(async (tx) => {
+    const saved = await withPgRetry(() =>
+      db.$transaction(async (tx) => {
       const settings = await tx.businessSettings.upsert({
         where: { id: 1 },
         update: {},
@@ -192,6 +200,7 @@ export const purchaseService = {
       }
 
       if (input.id) {
+        await lockPurchasesForUpdate(tx, [input.id]);
         const existing = await tx.purchase.findUnique({ where: { id: input.id } });
         if (!existing) {
           throw new AppServiceError('NOT_FOUND', 'Draft purchase not found');
@@ -202,9 +211,16 @@ export const purchaseService = {
             'Received or cancelled purchases cannot be edited.',
           );
         }
+        if (input.expectedUpdatedAt && existing.updatedAt.toISOString() !== input.expectedUpdatedAt) {
+          throw new AppServiceError(
+            'CONFLICT',
+            'This draft purchase was modified or received by another user. Please reload and try again.',
+          );
+        }
       }
 
       const productIds = [...new Set(input.items.map((i) => i.productId))];
+      await lockProductsForUpdate(tx, productIds);
       const products = await tx.product.findMany({ where: { id: { in: productIds } } });
       const productMap = new Map(products.map((p) => [p.id, p]));
 
@@ -243,17 +259,13 @@ export const purchaseService = {
 
       let purchaseNumber: string;
       if (input.finalize) {
-        const seq = settings.nextPurchaseNumber;
+        const seq = await allocateNextSequence(tx, 'nextPurchaseNumber');
         purchaseNumber = formatDocumentNumber(
           settings.purchasePrefix,
           seq,
           purchaseDate,
           settings.financialYearStartMonth,
         );
-        await tx.businessSettings.update({
-          where: { id: 1 },
-          data: { nextPurchaseNumber: seq + 1 },
-        });
       } else {
         purchaseNumber = input.id
           ? (await tx.purchase.findUniqueOrThrow({ where: { id: input.id } })).purchaseNumber
@@ -378,18 +390,13 @@ export const purchaseService = {
         }
 
         if (initPayAmount > 0 && input.initialPayment) {
-          const freshSettings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-          const paySeq = freshSettings.nextPaymentNumber;
+          const paySeq = await allocateNextSequence(tx, 'nextPaymentNumber');
           const receiptNumber = formatDocumentNumber(
-            freshSettings.paymentPrefix,
+            settings.paymentPrefix,
             paySeq,
             purchaseDate,
-            freshSettings.financialYearStartMonth,
+            settings.financialYearStartMonth,
           );
-          await tx.businessSettings.update({
-            where: { id: 1 },
-            data: { nextPaymentNumber: paySeq + 1 },
-          });
 
           await tx.payment.create({
             data: {
@@ -416,7 +423,8 @@ export const purchaseService = {
       }
 
       return purchaseRecord;
-    });
+      }),
+    );
 
     return mapPurchase(saved, options?.redactSupplier ?? false);
   },
@@ -427,7 +435,9 @@ export const purchaseService = {
     options?: { redactSupplier?: boolean },
   ): Promise<PurchaseDTO> {
     const db = getDb();
-    const updated = await db.$transaction(async (tx) => {
+    const updated = await withPgRetry(() =>
+      db.$transaction(async (tx) => {
+      await lockPurchasesForUpdate(tx, [input.id]);
       const purchase = await tx.purchase.findUnique({
         where: { id: input.id },
         include: { items: true },
@@ -448,6 +458,11 @@ export const purchaseService = {
           'Void linked supplier payment(s) first before cancelling this purchase.',
         );
       }
+
+      await lockProductsForUpdate(
+        tx,
+        purchase.items.map((item) => item.productId),
+      );
 
       for (const item of purchase.items) {
         const prod = await tx.product.findUniqueOrThrow({ where: { id: item.productId } });
@@ -488,7 +503,8 @@ export const purchaseService = {
         },
         include: { items: true },
       });
-    });
+      }),
+    );
 
     return mapPurchase(updated, options?.redactSupplier ?? false);
   },
