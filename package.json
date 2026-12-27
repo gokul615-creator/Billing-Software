@@ -49,6 +49,7 @@
     "concurrently": "^9.2.1",
     "electron": "^38.2.0",
     "electron-builder": "^26.0.12",
+    "embedded-postgres": "^19.0.0-beta.20",
     "postcss": "^8.5.6",
     "prisma": "^6.16.0",
     "supertest": "^7.3.2",
