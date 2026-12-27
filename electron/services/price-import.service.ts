@@ -1,4 +1,3 @@
-import { dialog } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -12,7 +11,7 @@ import { rupeesToPaise, toPaiseNumber } from '../../shared/utils/currency';
 import { GstMode } from '../../shared/utils/gst';
 import { getDb } from '../database/client';
 import { AppServiceError } from '../ipc/utils';
-import { readSpreadsheetData } from '../utils/spreadsheet';
+import { RawSpreadsheetRow, readSpreadsheetBuffer, readSpreadsheetData } from '../utils/spreadsheet';
 
 function normalizeHeader(h: string): string {
   return h
@@ -81,10 +80,176 @@ function detectColumns(headerCells: string[]) {
   };
 }
 
+async function buildBulkPricePreviewFromRaw(
+  rawRows: RawSpreadsheetRow[],
+  fileName: string,
+  filePath: string | null,
+): Promise<BulkPriceImportPreviewDTO> {
+  if (rawRows.length < 2) {
+    throw new AppServiceError(
+      'EMPTY_FILE',
+      'The selected file must contain a header row and at least one product row.',
+    );
+  }
+
+  const cols = detectColumns(rawRows[0].cells);
+  if (cols.skuIdx === -1) {
+    throw new AppServiceError(
+      'INVALID_HEADERS',
+      'Missing required "Product Code" or "SKU" column in the header row.',
+    );
+  }
+  if (cols.wholesaleIdx === -1 && cols.retailIdx === -1) {
+    throw new AppServiceError(
+      'INVALID_HEADERS',
+      'Include at least one price column ("Retail Price" or "Wholesale Price").',
+    );
+  }
+
+  const db = getDb();
+  const products = await db.product.findMany({
+    select: {
+      id: true,
+      sku: true,
+      name: true,
+      wholesalePricePaise: true,
+      wholesaleGstMode: true,
+      retailPricePaise: true,
+      retailGstMode: true,
+    },
+  });
+  const skuMap = new Map(products.map((p) => [p.sku.trim().toUpperCase(), p]));
+
+  const matched: BulkPriceMatchedRowDTO[] = [];
+  const unmatched: BulkPriceUnmatchedRowDTO[] = [];
+  const invalid: BulkPriceInvalidRowDTO[] = [];
+  const seenSkus = new Set<string>();
+
+  const dataRows = rawRows.slice(1);
+  for (const row of dataRows) {
+    const getCell = (idx: number) => (idx >= 0 && idx < row.cells.length ? row.cells[idx] : '');
+    const sku = getCell(cols.skuIdx).trim().toUpperCase();
+    const productNameFromFile = getCell(cols.nameIdx).trim();
+    const wholesaleRaw = getCell(cols.wholesaleIdx);
+    const wholesaleModeRaw = getCell(cols.wholesaleModeIdx);
+    const retailRaw = getCell(cols.retailIdx);
+    const retailModeRaw = getCell(cols.retailModeIdx);
+
+    if (!sku) {
+      invalid.push({
+        rowNumber: row.rowNumber,
+        sku: '(blank)',
+        reason: 'Missing product code / SKU',
+      });
+      continue;
+    }
+
+    if (seenSkus.has(sku)) {
+      invalid.push({
+        rowNumber: row.rowNumber,
+        sku,
+        reason: `Duplicate product code "${sku}" in import file`,
+      });
+      continue;
+    }
+    seenSkus.add(sku);
+
+    const wholesaleParsed = parsePriceCell(wholesaleRaw);
+    if (!wholesaleParsed.ok) {
+      invalid.push({ rowNumber: row.rowNumber, sku, reason: `Wholesale: ${wholesaleParsed.reason}` });
+      continue;
+    }
+
+    const retailParsed = parsePriceCell(retailRaw);
+    if (!retailParsed.ok) {
+      invalid.push({ rowNumber: row.rowNumber, sku, reason: `Retail: ${retailParsed.reason}` });
+      continue;
+    }
+
+    if (wholesaleParsed.valuePaise === null && retailParsed.valuePaise === null) {
+      invalid.push({
+        rowNumber: row.rowNumber,
+        sku,
+        reason: 'Both Retail and Wholesale prices are blank on this row',
+      });
+      continue;
+    }
+
+    const product = skuMap.get(sku);
+    if (!product) {
+      unmatched.push({
+        rowNumber: row.rowNumber,
+        sku,
+        productName: productNameFromFile,
+        retailRaw,
+        wholesaleRaw,
+      });
+      continue;
+    }
+
+    const oldWholesaleMode: GstMode =
+      product.wholesaleGstMode === 'INCLUSIVE' ? 'INCLUSIVE' : 'EXCLUSIVE';
+    const oldRetailMode: GstMode =
+      product.retailGstMode === 'INCLUSIVE' ? 'INCLUSIVE' : 'EXCLUSIVE';
+
+    const wModeParsed = parseGstModeCell(wholesaleModeRaw, oldWholesaleMode);
+    if (!wModeParsed.ok) {
+      invalid.push({ rowNumber: row.rowNumber, sku, reason: `Wholesale: ${wModeParsed.reason}` });
+      continue;
+    }
+
+    const rModeParsed = parseGstModeCell(retailModeRaw, oldRetailMode);
+    if (!rModeParsed.ok) {
+      invalid.push({ rowNumber: row.rowNumber, sku, reason: `Retail: ${rModeParsed.reason}` });
+      continue;
+    }
+
+    const oldWholesalePaise =
+      product.wholesalePricePaise !== null ? toPaiseNumber(product.wholesalePricePaise) : null;
+    const oldRetailPaise =
+      product.retailPricePaise !== null ? toPaiseNumber(product.retailPricePaise) : null;
+
+    matched.push({
+      rowNumber: row.rowNumber,
+      productId: product.id,
+      sku: product.sku,
+      productName: product.name,
+      oldWholesalePaise,
+      newWholesalePaise:
+        wholesaleParsed.valuePaise !== null ? wholesaleParsed.valuePaise : oldWholesalePaise,
+      oldWholesaleGstMode: oldWholesaleMode,
+      newWholesaleGstMode: wModeParsed.mode,
+      oldRetailPaise,
+      newRetailPaise: retailParsed.valuePaise !== null ? retailParsed.valuePaise : oldRetailPaise,
+      oldRetailGstMode: oldRetailMode,
+      newRetailGstMode: rModeParsed.mode,
+    });
+  }
+
+  return {
+    filePath,
+    fileName,
+    totalRows: dataRows.length,
+    matched,
+    unmatched,
+    invalid,
+  };
+}
+
 export const priceImportService = {
+  async previewBulkImportBuffer(
+    buffer: Buffer,
+    fileName: string,
+  ): Promise<BulkPriceImportPreviewDTO> {
+    const { rows: rawRows } = await readSpreadsheetBuffer(buffer, fileName);
+    return buildBulkPricePreviewFromRaw(rawRows, fileName, fileName);
+  },
+
   async previewBulkImport(explicitFilePath?: string): Promise<BulkPriceImportPreviewDTO> {
     let targetPath = explicitFilePath?.trim();
     if (!targetPath) {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { dialog } = require('electron') as typeof import('electron');
       const picked = await dialog.showOpenDialog({
         title: 'Import Retail & Wholesale Price List',
         filters: [
@@ -112,155 +277,7 @@ export const priceImportService = {
     }
 
     const { rows: rawRows } = await readSpreadsheetData(targetPath);
-    if (rawRows.length < 2) {
-      throw new AppServiceError(
-        'EMPTY_FILE',
-        'The selected file must contain a header row and at least one product row.',
-      );
-    }
-
-    const cols = detectColumns(rawRows[0].cells);
-    if (cols.skuIdx === -1) {
-      throw new AppServiceError(
-        'INVALID_HEADERS',
-        'Missing required "Product Code" or "SKU" column in the header row.',
-      );
-    }
-    if (cols.wholesaleIdx === -1 && cols.retailIdx === -1) {
-      throw new AppServiceError(
-        'INVALID_HEADERS',
-        'Include at least one price column ("Retail Price" or "Wholesale Price").',
-      );
-    }
-
-    const db = getDb();
-    const products = await db.product.findMany({
-      select: {
-        id: true,
-        sku: true,
-        name: true,
-        wholesalePricePaise: true,
-        wholesaleGstMode: true,
-        retailPricePaise: true,
-        retailGstMode: true,
-      },
-    });
-    const skuMap = new Map(products.map((p) => [p.sku.trim().toUpperCase(), p]));
-
-    const matched: BulkPriceMatchedRowDTO[] = [];
-    const unmatched: BulkPriceUnmatchedRowDTO[] = [];
-    const invalid: BulkPriceInvalidRowDTO[] = [];
-    const seenSkus = new Set<string>();
-
-    const dataRows = rawRows.slice(1);
-    for (const row of dataRows) {
-      const getCell = (idx: number) => (idx >= 0 && idx < row.cells.length ? row.cells[idx] : '');
-      const sku = getCell(cols.skuIdx).trim().toUpperCase();
-      const productNameFromFile = getCell(cols.nameIdx).trim();
-      const wholesaleRaw = getCell(cols.wholesaleIdx);
-      const wholesaleModeRaw = getCell(cols.wholesaleModeIdx);
-      const retailRaw = getCell(cols.retailIdx);
-      const retailModeRaw = getCell(cols.retailModeIdx);
-
-      if (!sku) {
-        invalid.push({
-          rowNumber: row.rowNumber,
-          sku: '(blank)',
-          reason: 'Missing product code / SKU',
-        });
-        continue;
-      }
-
-      if (seenSkus.has(sku)) {
-        invalid.push({
-          rowNumber: row.rowNumber,
-          sku,
-          reason: `Duplicate product code "${sku}" in import file`,
-        });
-        continue;
-      }
-      seenSkus.add(sku);
-
-      const wholesaleParsed = parsePriceCell(wholesaleRaw);
-      if (!wholesaleParsed.ok) {
-        invalid.push({ rowNumber: row.rowNumber, sku, reason: `Wholesale: ${wholesaleParsed.reason}` });
-        continue;
-      }
-
-      const retailParsed = parsePriceCell(retailRaw);
-      if (!retailParsed.ok) {
-        invalid.push({ rowNumber: row.rowNumber, sku, reason: `Retail: ${retailParsed.reason}` });
-        continue;
-      }
-
-      if (wholesaleParsed.valuePaise === null && retailParsed.valuePaise === null) {
-        invalid.push({
-          rowNumber: row.rowNumber,
-          sku,
-          reason: 'Both Retail and Wholesale prices are blank on this row',
-        });
-        continue;
-      }
-
-      const product = skuMap.get(sku);
-      if (!product) {
-        unmatched.push({
-          rowNumber: row.rowNumber,
-          sku,
-          productName: productNameFromFile,
-          retailRaw,
-          wholesaleRaw,
-        });
-        continue;
-      }
-
-      const oldWholesaleMode: GstMode =
-        product.wholesaleGstMode === 'INCLUSIVE' ? 'INCLUSIVE' : 'EXCLUSIVE';
-      const oldRetailMode: GstMode =
-        product.retailGstMode === 'INCLUSIVE' ? 'INCLUSIVE' : 'EXCLUSIVE';
-
-      const wModeParsed = parseGstModeCell(wholesaleModeRaw, oldWholesaleMode);
-      if (!wModeParsed.ok) {
-        invalid.push({ rowNumber: row.rowNumber, sku, reason: `Wholesale: ${wModeParsed.reason}` });
-        continue;
-      }
-
-      const rModeParsed = parseGstModeCell(retailModeRaw, oldRetailMode);
-      if (!rModeParsed.ok) {
-        invalid.push({ rowNumber: row.rowNumber, sku, reason: `Retail: ${rModeParsed.reason}` });
-        continue;
-      }
-
-      const oldWholesalePaise =
-        product.wholesalePricePaise !== null ? toPaiseNumber(product.wholesalePricePaise) : null;
-      const oldRetailPaise =
-        product.retailPricePaise !== null ? toPaiseNumber(product.retailPricePaise) : null;
-
-      matched.push({
-        rowNumber: row.rowNumber,
-        productId: product.id,
-        sku: product.sku,
-        productName: product.name,
-        oldWholesalePaise,
-        newWholesalePaise:
-          wholesaleParsed.valuePaise !== null ? wholesaleParsed.valuePaise : oldWholesalePaise,
-        oldWholesaleGstMode: oldWholesaleMode,
-        newWholesaleGstMode: wModeParsed.mode,
-        oldRetailPaise,
-        newRetailPaise: retailParsed.valuePaise !== null ? retailParsed.valuePaise : oldRetailPaise,
-        oldRetailGstMode: oldRetailMode,
-        newRetailGstMode: rModeParsed.mode,
-      });
-    }
-
-    return {
-      filePath: targetPath,
-      fileName: path.basename(targetPath),
-      totalRows: dataRows.length,
-      matched,
-      unmatched,
-      invalid,
-    };
+    return buildBulkPricePreviewFromRaw(rawRows, path.basename(targetPath), targetPath);
   },
 
   async applyBulkImport(

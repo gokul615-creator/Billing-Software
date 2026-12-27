@@ -1,4 +1,3 @@
-import { dialog } from 'electron';
 import fs from 'node:fs';
 import {
   GstReportDTO,
@@ -340,6 +339,8 @@ export const reportService = {
     headers: string[];
     rows: Array<Array<string | number>>;
   }): Promise<{ filePath: string | null }> {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { dialog } = require('electron') as typeof import('electron');
     const result = await dialog.showSaveDialog({
       title: 'Export Spreadsheet (CSV)',
       defaultPath: input.defaultFileName,

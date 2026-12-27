@@ -92,8 +92,9 @@ export function parseExcelCellValue(val: ExcelJS.CellValue): string {
   return String(val).replace(/\u00A0/g, ' ').trim();
 }
 
-export async function readSpreadsheetData(
-  filePath: string,
+async function extractSpreadsheetRows(
+  ext: string,
+  content: { filePath?: string; buffer?: Buffer },
   preferredSheetNames: string[] = [],
 ): Promise<{
   ext: '.csv' | '.xlsx';
@@ -101,9 +102,10 @@ export async function readSpreadsheetData(
   sheetNames: string[];
   rows: RawSpreadsheetRow[];
 }> {
-  const ext = path.extname(filePath).toLowerCase();
   if (ext === '.csv') {
-    const text = fs.readFileSync(filePath, 'utf8');
+    const text = content.buffer
+      ? content.buffer.toString('utf8')
+      : fs.readFileSync(content.filePath!, 'utf8');
     return {
       ext: '.csv',
       sheetName: 'CSV',
@@ -114,7 +116,11 @@ export async function readSpreadsheetData(
 
   if (ext === '.xlsx') {
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.readFile(filePath);
+    if (content.buffer) {
+      await workbook.xlsx.load(content.buffer as unknown as ArrayBuffer);
+    } else {
+      await workbook.xlsx.readFile(content.filePath!);
+    }
     if (workbook.worksheets.length === 0) {
       throw new AppServiceError('INVALID_FILE', 'The Excel workbook does not contain any worksheet.');
     }
@@ -155,4 +161,31 @@ export async function readSpreadsheetData(
     'UNSUPPORTED_FORMAT',
     'Unsupported file type. Select a .csv or .xlsx file.',
   );
+}
+
+export async function readSpreadsheetData(
+  filePath: string,
+  preferredSheetNames: string[] = [],
+): Promise<{
+  ext: '.csv' | '.xlsx';
+  sheetName: string;
+  sheetNames: string[];
+  rows: RawSpreadsheetRow[];
+}> {
+  const ext = path.extname(filePath).toLowerCase();
+  return extractSpreadsheetRows(ext, { filePath }, preferredSheetNames);
+}
+
+export async function readSpreadsheetBuffer(
+  buffer: Buffer,
+  fileName: string,
+  preferredSheetNames: string[] = [],
+): Promise<{
+  ext: '.csv' | '.xlsx';
+  sheetName: string;
+  sheetNames: string[];
+  rows: RawSpreadsheetRow[];
+}> {
+  const ext = path.extname(fileName).toLowerCase();
+  return extractSpreadsheetRows(ext, { buffer }, preferredSheetNames);
 }

@@ -1,4 +1,3 @@
-import { dialog } from 'electron';
 import ExcelJS from 'exceljs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,7 +30,12 @@ import {
 } from '../../shared/utils/product-import';
 import { getDb } from '../database/client';
 import { AppServiceError } from '../ipc/utils';
-import { normalizeSpreadsheetHeader, RawSpreadsheetRow, readSpreadsheetData } from '../utils/spreadsheet';
+import {
+  normalizeSpreadsheetHeader,
+  RawSpreadsheetRow,
+  readSpreadsheetBuffer,
+  readSpreadsheetData,
+} from '../utils/spreadsheet';
 
 const TEMPLATE_HEADERS = [
   'Product code',
@@ -648,26 +652,62 @@ function buildStandardProductPreview(params: {
   };
 }
 
-export const productImportService = {
-  async downloadImportTemplate(format: 'csv' | 'xlsx' = 'csv'): Promise<{ filePath: string | null }> {
-    const ext = format === 'xlsx' ? 'xlsx' : 'csv';
-    const result = await dialog.showSaveDialog({
-      title: 'Save Product Import Template',
-      defaultPath: `garuda-packs-product-import-template.${ext}`,
-      filters:
-        ext === 'xlsx'
-          ? [{ name: 'Excel Workbook', extensions: ['xlsx'] }]
-          : [{ name: 'CSV Spreadsheet (UTF-8)', extensions: ['csv'] }],
-    });
+async function buildProductImportPreviewFromRaw(
+  sheetName: string,
+  rawRows: RawSpreadsheetRow[],
+  fileName: string,
+  filePath: string,
+): Promise<ProductImportPreviewDTO> {
+  if (rawRows.length < 2) {
+    throw new AppServiceError(
+      'EMPTY_FILE',
+      'The selected file must contain a header row and at least one product row.',
+    );
+  }
 
-    if (result.canceled || !result.filePath) {
-      return { filePath: null };
-    }
+  const db = getDb();
+  const [existingProducts, existingCategories] = await Promise.all([
+    db.product.findMany({
+      include: { category: { select: { name: true } } },
+    }),
+    db.category.findMany({ select: { id: true, name: true } }),
+  ]);
+
+  if (isPriceListFormat(sheetName, rawRows[0].cells)) {
+    return buildPriceListPreview({
+      filePath,
+      fileName,
+      rawRows,
+      existingProducts,
+      existingCategories,
+    });
+  }
+
+  return buildStandardProductPreview({
+    filePath,
+    fileName,
+    rawRows,
+    existingProducts,
+    existingCategories,
+  });
+}
+
+export const productImportService = {
+  async buildImportTemplateBuffer(format: 'csv' | 'xlsx' = 'csv'): Promise<{
+    buffer: Buffer;
+    mimeType: string;
+    fileName: string;
+  }> {
+    const ext = format === 'xlsx' ? 'xlsx' : 'csv';
+    const fileName = `garuda-packs-product-import-template.${ext}`;
 
     if (ext === 'csv') {
       const content = buildCsvContent(TEMPLATE_HEADERS, []);
-      fs.writeFileSync(result.filePath, content, 'utf8');
-      return { filePath: result.filePath };
+      return {
+        buffer: Buffer.from(content, 'utf8'),
+        mimeType: 'text/csv; charset=utf-8',
+        fileName,
+      };
     }
 
     const wb = new ExcelJS.Workbook();
@@ -691,13 +731,49 @@ export const productImportService = {
     guide.addRow(['Minimum stock alert', 'Optional low-stock threshold (defaults to 5)']);
     guide.addRow(['HSN', 'Optional HSN code']);
 
-    await wb.xlsx.writeFile(result.filePath);
+    const arrayBuffer = await wb.xlsx.writeBuffer();
+    return {
+      buffer: Buffer.from(arrayBuffer),
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      fileName,
+    };
+  },
+
+  async downloadImportTemplate(format: 'csv' | 'xlsx' = 'csv'): Promise<{ filePath: string | null }> {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { dialog } = require('electron') as typeof import('electron');
+    const ext = format === 'xlsx' ? 'xlsx' : 'csv';
+    const result = await dialog.showSaveDialog({
+      title: 'Save Product Import Template',
+      defaultPath: `garuda-packs-product-import-template.${ext}`,
+      filters:
+        ext === 'xlsx'
+          ? [{ name: 'Excel Workbook', extensions: ['xlsx'] }]
+          : [{ name: 'CSV Spreadsheet (UTF-8)', extensions: ['csv'] }],
+    });
+
+    if (result.canceled || !result.filePath) {
+      return { filePath: null };
+    }
+
+    const { buffer } = await this.buildImportTemplateBuffer(ext);
+    fs.writeFileSync(result.filePath, buffer);
     return { filePath: result.filePath };
+  },
+
+  async previewProductImportBuffer(
+    buffer: Buffer,
+    fileName: string,
+  ): Promise<ProductImportPreviewDTO> {
+    const { sheetName, rows: rawRows } = await readSpreadsheetBuffer(buffer, fileName, ['Price List']);
+    return buildProductImportPreviewFromRaw(sheetName, rawRows, fileName, fileName);
   },
 
   async previewProductImport(explicitFilePath?: string): Promise<ProductImportPreviewDTO> {
     let targetPath = explicitFilePath?.trim();
     if (!targetPath) {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { dialog } = require('electron') as typeof import('electron');
       const picked = await dialog.showOpenDialog({
         title: 'Import Products / Price List (CSV or Excel)',
         filters: [
@@ -730,38 +806,12 @@ export const productImportService = {
     }
 
     const { sheetName, rows: rawRows } = await readSpreadsheetData(targetPath, ['Price List']);
-    if (rawRows.length < 2) {
-      throw new AppServiceError(
-        'EMPTY_FILE',
-        'The selected file must contain a header row and at least one product row.',
-      );
-    }
-
-    const db = getDb();
-    const [existingProducts, existingCategories] = await Promise.all([
-      db.product.findMany({
-        include: { category: { select: { name: true } } },
-      }),
-      db.category.findMany({ select: { id: true, name: true } }),
-    ]);
-
-    if (isPriceListFormat(sheetName, rawRows[0].cells)) {
-      return buildPriceListPreview({
-        filePath: targetPath,
-        fileName: path.basename(targetPath),
-        rawRows,
-        existingProducts,
-        existingCategories,
-      });
-    }
-
-    return buildStandardProductPreview({
-      filePath: targetPath,
-      fileName: path.basename(targetPath),
+    return buildProductImportPreviewFromRaw(
+      sheetName,
       rawRows,
-      existingProducts,
-      existingCategories,
-    });
+      path.basename(targetPath),
+      targetPath,
+    );
   },
 
   async applyProductImport(
@@ -1115,6 +1165,27 @@ export const productImportService = {
     });
   },
 
+  buildHeldBackCsvText(input: {
+    rows: Array<{
+      sr: string;
+      category: string;
+      productSize: string;
+      wholesaleRaw: string;
+      wholesalePaise: number | null;
+      notes: string;
+    }>;
+  }): string {
+    const headers = ['Sr', 'Category', 'Product / size', 'Wholesale price (INR)', 'Notes'];
+    const csvRows = input.rows.map((r) => [
+      r.sr,
+      r.category,
+      r.productSize,
+      r.wholesalePaise !== null ? paiseToDecimalString(r.wholesalePaise) : r.wholesaleRaw,
+      r.notes,
+    ]);
+    return buildCsvContent(headers, csvRows);
+  },
+
   async exportHeldBackCsv(input: {
     rows: Array<{
       sr: string;
@@ -1125,6 +1196,8 @@ export const productImportService = {
       notes: string;
     }>;
   }): Promise<{ filePath: string | null }> {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { dialog } = require('electron') as typeof import('electron');
     const result = await dialog.showSaveDialog({
       title: 'Download Held-Back (CHECK) Rows CSV',
       defaultPath: 'garuda-packs-held-back-rows.csv',
@@ -1135,16 +1208,7 @@ export const productImportService = {
       return { filePath: null };
     }
 
-    const headers = ['Sr', 'Category', 'Product / size', 'Wholesale price (INR)', 'Notes'];
-    const csvRows = input.rows.map((r) => [
-      r.sr,
-      r.category,
-      r.productSize,
-      r.wholesalePaise !== null ? paiseToDecimalString(r.wholesalePaise) : r.wholesaleRaw,
-      r.notes,
-    ]);
-
-    const csvText = buildCsvContent(headers, csvRows);
+    const csvText = this.buildHeldBackCsvText(input);
     fs.writeFileSync(result.filePath, csvText, 'utf8');
     return { filePath: result.filePath };
   },

@@ -1,4 +1,3 @@
-import { BrowserWindow, dialog } from 'electron';
 import fs from 'node:fs';
 import { getStateNameByCode } from '../../shared/constants/gst';
 import { BusinessSettingsDTO, SalesInvoiceDTO } from '../../shared/types/api';
@@ -460,7 +459,9 @@ export function buildGstInvoiceHtml(invoice: SalesInvoiceDTO, settings: Business
 </html>`;
 }
 
-async function renderHtmlInOffscreenWindow(html: string): Promise<BrowserWindow> {
+async function renderHtmlInOffscreenWindow(html: string): Promise<import('electron').BrowserWindow> {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { BrowserWindow } = require('electron') as typeof import('electron');
   const win = new BrowserWindow({
     show: false,
     width: 900,
@@ -476,27 +477,38 @@ async function renderHtmlInOffscreenWindow(html: string): Promise<BrowserWindow>
 }
 
 export const pdfService = {
-  async exportInvoicePdf(invoiceId: number): Promise<{ filePath: string | null }> {
+  async getInvoiceHtml(invoiceId: number): Promise<{
+    invoiceId: number;
+    invoiceNumber: string;
+    defaultFileName: string;
+    html: string;
+  }> {
     const [invoice, settings] = await Promise.all([
       invoiceService.getById(invoiceId),
       settingsService.get(),
     ]);
     const html = buildGstInvoiceHtml(invoice, settings);
-    const safeFileName = `${invoice.invoiceNumber.replace(/[/\\:*?"<>|]/g, '_')}.pdf`;
+    const defaultFileName = `${invoice.invoiceNumber.replace(/[/\\:*?"<>|]/g, '_')}.pdf`;
+    return {
+      invoiceId: invoice.id,
+      invoiceNumber: invoice.invoiceNumber,
+      defaultFileName,
+      html,
+    };
+  },
+
+  async exportInvoicePdf(invoiceId: number): Promise<{ filePath: string | null }> {
+    const { invoiceNumber, defaultFileName, html } = await this.getInvoiceHtml(invoiceId);
 
     return this.exportHtmlToPdf({
-      defaultFileName: safeFileName,
-      title: `Save Invoice ${invoice.invoiceNumber}`,
+      defaultFileName,
+      title: `Save Invoice ${invoiceNumber}`,
       html,
     });
   },
 
   async printInvoice(invoiceId: number): Promise<{ printed: boolean }> {
-    const [invoice, settings] = await Promise.all([
-      invoiceService.getById(invoiceId),
-      settingsService.get(),
-    ]);
-    const html = buildGstInvoiceHtml(invoice, settings);
+    const { html } = await this.getInvoiceHtml(invoiceId);
     const win = await renderHtmlInOffscreenWindow(html);
     try {
       const printed = await new Promise<boolean>((resolve) => {
@@ -515,6 +527,8 @@ export const pdfService = {
     title: string;
     html: string;
   }): Promise<{ filePath: string | null }> {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { dialog } = require('electron') as typeof import('electron');
     const result = await dialog.showSaveDialog({
       title: input.title,
       defaultPath: input.defaultFileName,
