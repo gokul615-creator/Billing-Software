@@ -6,7 +6,12 @@ import { Button } from './components/ui/Button';
 import { Modal } from './components/ui/Modal';
 import { AppShell, NAV_ITEMS, NavKey } from './components/layout/AppShell';
 import { ToastProvider, useToast } from './hooks/useToast';
-import { unwrapApi } from './lib/api';
+import {
+  apiClient,
+  isBrowserWebRuntime,
+  subscribeNetworkStatus,
+  unwrapApi,
+} from './lib/api';
 import { BillingPage } from './pages/BillingPage';
 import { CustomersPage } from './pages/CustomersPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -51,10 +56,15 @@ export const DesktopBridgeMissingScreen: React.FC = () => (
 
 const AppContent: React.FC = () => {
   const toast = useToast();
-  const bridgeAvailable = hasDesktopBridge();
+  const bridgeAvailable = hasDesktopBridge() || isBrowserWebRuntime();
   const [authLoading, setAuthLoading] = useState(bridgeAvailable);
   const [needsInitialAdminSetup, setNeedsInitialAdminSetup] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUserDTO | null>(null);
+  const [startupConnectionError, setStartupConnectionError] = useState<string | null>(null);
+  const [networkOffline, setNetworkOffline] = useState(false);
+  const [networkMessage, setNetworkMessage] = useState<string | null>(null);
+  const [serverUrlDraft, setServerUrlDraft] = useState('');
+  const [savingServerUrl, setSavingServerUrl] = useState(false);
 
   const [activeNav, setActiveNav] = useState<NavKey>('dashboard');
   const [openNewInvoice, setOpenNewInvoice] = useState(false);
@@ -68,9 +78,8 @@ const AppContent: React.FC = () => {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const loadSettingsSummary = useCallback(async () => {
-    if (!window.api?.settings) return;
     try {
-      const s = await unwrapApi(window.api.settings.get());
+      const s = await unwrapApi(apiClient.settings.get());
       setBusinessName(s.businessName);
       setBusinessGstin(s.gstin);
       setLogoDataUrl(s.logoDataUrl);
@@ -79,33 +88,49 @@ const AppContent: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => {
+  const checkServerStatus = useCallback(async () => {
     if (!bridgeAvailable) {
       setAuthLoading(false);
       return;
     }
-    let active = true;
-    unwrapApi(window.api.auth.getStatus())
-      .then(async (status) => {
-        if (!active) return;
-        setNeedsInitialAdminSetup(status.needsInitialSetup);
-        setCurrentUser(status.user);
-        if (status.user) {
-          await loadSettingsSummary();
+    setAuthLoading(true);
+    setStartupConnectionError(null);
+    try {
+      const cfg = await apiClient.app.getApiConfig();
+      if (cfg.ok) {
+        setServerUrlDraft(cfg.data.apiBaseUrl);
+      }
+      const res = await apiClient.auth.getStatus();
+      if (!res.ok) {
+        if (res.error.code === 'NETWORK_ERROR') {
+          setStartupConnectionError(res.error.message);
         }
-      })
-      .catch(() => {
-        if (!active) return;
         setCurrentUser(null);
-      })
-      .finally(() => {
-        if (active) setAuthLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
+        return;
+      }
+      setNeedsInitialAdminSetup(res.data.needsInitialSetup);
+      setCurrentUser(res.data.user);
+      if (res.data.user) {
+        await loadSettingsSummary();
+      }
+    } catch {
+      setStartupConnectionError('Cannot reach GARUDA PACKS server. Check your internet connection.');
+      setCurrentUser(null);
+    } finally {
+      setAuthLoading(false);
+    }
   }, [bridgeAvailable, loadSettingsSummary]);
+
+  useEffect(() => {
+    return subscribeNetworkStatus((offline, msg) => {
+      setNetworkOffline(offline);
+      setNetworkMessage(msg);
+    });
+  }, []);
+
+  useEffect(() => {
+    void checkServerStatus();
+  }, [checkServerStatus]);
 
   const handleAuthenticated = async (user: AuthUserDTO) => {
     setCurrentUser(user);
@@ -116,7 +141,7 @@ const AppContent: React.FC = () => {
 
   const handleLogout = async () => {
     try {
-      await window.api.auth.logout();
+      await apiClient.auth.logout();
     } finally {
       setCurrentUser(null);
       setActiveNav('dashboard');
@@ -187,6 +212,68 @@ const AppContent: React.FC = () => {
     return (
       <div className="flex min-h-screen items-center justify-center bg-olive-bg text-sm font-medium text-olive-muted">
         Initializing GARUDA PACKS...
+      </div>
+    );
+  }
+
+  if (startupConnectionError) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-olive-bg p-6 text-olive-ink">
+        <div className="w-full max-w-md rounded-[12px] border border-olive-border bg-white p-6">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-olive-muted">
+            GARUDA PACKS
+          </p>
+          <h1 className="mt-1 text-lg font-bold text-olive-ink">Server Connection Required</h1>
+          <p className="mt-2 text-sm leading-relaxed text-olive-muted">
+            {startupConnectionError}
+          </p>
+          <div className="mt-4 space-y-2">
+            <label
+              htmlFor="startup-server-url"
+              className="block text-xs font-semibold text-olive-ink"
+            >
+              Server URL (API_BASE_URL)
+            </label>
+            <input
+              id="startup-server-url"
+              type="url"
+              value={serverUrlDraft}
+              onChange={(e) => setServerUrlDraft(e.target.value)}
+              placeholder="https://garuda-packs-api.onrender.com"
+              className="h-10 w-full rounded-[8px] border border-olive-border bg-white px-3 text-sm text-olive-ink focus:border-olive-primary focus:outline-none focus:ring-2 focus:ring-olive-primary/20"
+            />
+          </div>
+          <div className="mt-4 flex gap-2">
+            <Button
+              variant="secondary"
+              className="flex-1"
+              loading={savingServerUrl}
+              onClick={async () => {
+                setSavingServerUrl(true);
+                try {
+                  const updated = await apiClient.app.setApiConfig(serverUrlDraft);
+                  if (!updated.ok) {
+                    toast.error('Invalid Server URL', updated.error.message);
+                    return;
+                  }
+                  toast.success('Server URL updated', updated.data.apiBaseUrl);
+                  await checkServerStatus();
+                } finally {
+                  setSavingServerUrl(false);
+                }
+              }}
+            >
+              Save &amp; Retry
+            </Button>
+            <Button
+              variant="primary"
+              className="flex-1"
+              onClick={() => void checkServerStatus()}
+            >
+              Retry Now
+            </Button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -295,6 +382,9 @@ const AppContent: React.FC = () => {
       businessName={businessName}
       businessGstin={businessGstin}
       logoDataUrl={logoDataUrl}
+      networkOffline={networkOffline}
+      networkMessage={networkMessage}
+      onRetryConnection={() => void loadSettingsSummary()}
     >
       {hasPermission(currentUser.role, 'billing.view') && (
         <div className={safeNav === 'billing' ? 'block' : 'hidden'}>

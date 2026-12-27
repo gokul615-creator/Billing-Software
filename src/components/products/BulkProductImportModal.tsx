@@ -23,7 +23,7 @@ import {
 } from '@shared/utils/product-import';
 import { formatQty } from '@shared/utils/quantity';
 import { useToast } from '../../hooks/useToast';
-import { unwrapApi } from '../../lib/api';
+import { apiClient, unwrapApi } from '../../lib/api';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -91,7 +91,7 @@ export const BulkProductImportModal: React.FC<BulkProductImportModalProps> = ({
   const handleDownloadTemplate = async (format: 'csv' | 'xlsx') => {
     setDownloadingTemplate(true);
     try {
-      const res = await unwrapApi(window.api.products.downloadImportTemplate(format));
+      const res = await unwrapApi(apiClient.products.downloadImportTemplate(format));
       if (res.filePath) {
         toast.success('Template saved', res.filePath);
       }
@@ -106,7 +106,7 @@ export const BulkProductImportModal: React.FC<BulkProductImportModalProps> = ({
     setLoadingPreview(true);
     setResult(null);
     try {
-      const data = await unwrapApi(window.api.products.previewProductImport());
+      const data = await unwrapApi(apiClient.products.previewProductImport());
       if (data.filePath) {
         setPreview(data);
         setSelectedGstBps('');
@@ -133,7 +133,7 @@ export const BulkProductImportModal: React.FC<BulkProductImportModalProps> = ({
     setExportingHeldBack(true);
     try {
       const res = await unwrapApi(
-        window.api.products.exportHeldBackCsv({
+        apiClient.products.exportHeldBackCsv({
           rows: preview.heldBackRows.map((r) => ({
             sr: r.sr,
             category: r.category,
@@ -220,7 +220,7 @@ export const BulkProductImportModal: React.FC<BulkProductImportModalProps> = ({
     setApplying(true);
     try {
       const res = await unwrapApi(
-        window.api.products.applyProductImport({
+        apiClient.products.applyProductImport({
           mode: 'STANDARD',
           rows: preview.standardRows,
         }),
@@ -294,7 +294,7 @@ export const BulkProductImportModal: React.FC<BulkProductImportModalProps> = ({
     setApplying(true);
     try {
       const res = await unwrapApi(
-        window.api.products.applyProductImport({
+        apiClient.products.applyProductImport({
           mode: 'PRICE_LIST',
           gstBps: Number(selectedGstBps),
           updateExistingPrices,

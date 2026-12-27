@@ -26,7 +26,7 @@ import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Select } from '../components/ui/Select';
 import { SortableHeader, SortDirection } from '../components/ui/SortableHeader';
 import { useToast } from '../hooks/useToast';
-import { formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
+import { apiClient, formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
 
 interface PurchaseLineDraft {
   lineId: string;
@@ -107,15 +107,15 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
     try {
       const [purs, prods, sett] = await Promise.all([
         unwrapApi(
-          window.api.purchases.list({
+          apiClient.purchases.list({
             search: search || undefined,
             status: (statusFilter || undefined) as 'DRAFT' | 'RECEIVED' | 'CANCELLED' | undefined,
             fromDate: fromDate || undefined,
             toDate: toDate || undefined,
           }),
         ),
-        unwrapApi(window.api.products.list()),
-        unwrapApi(window.api.settings.get()),
+        unwrapApi(apiClient.products.list()),
+        unwrapApi(apiClient.settings.get()),
       ]);
       setPurchases(purs);
       setProducts(prods.filter((p) => p.isActive));
@@ -338,7 +338,7 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
     setSaving(true);
     try {
       const saved = await unwrapApi(
-        window.api.purchases.save({
+        apiClient.purchases.save({
           id: editingDraftId,
           supplierInvoiceNo,
           purchaseDate,
@@ -393,7 +393,7 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
 
   const handleCancelPurchase = async (reason?: string) => {
     if (!cancelTarget || !reason) return;
-    await unwrapApi(window.api.purchases.cancel({ id: cancelTarget.id, reason }));
+    await unwrapApi(apiClient.purchases.cancel({ id: cancelTarget.id, reason }));
     toast.success('Purchase cancelled and stock reversed');
     setCancelTarget(null);
     await loadAll();
@@ -401,7 +401,7 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
 
   const handleDeleteDraft = async (id: number) => {
     try {
-      await unwrapApi(window.api.purchases.deleteDraft(id));
+      await unwrapApi(apiClient.purchases.deleteDraft(id));
       toast.success('Draft deleted');
       await loadAll();
     } catch (err) {

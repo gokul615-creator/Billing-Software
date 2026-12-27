@@ -9,21 +9,32 @@ directories:
 files:
   - dist/**/*
   - dist-electron/**/*
+  - "!dist-electron/electron/database/**"
+  - "!dist-electron/electron/security/**"
+  - "!dist-electron/electron/services/**"
+  - "!dist-electron/electron/ipc/analytics.ipc.*"
+  - "!dist-electron/electron/ipc/auth.ipc.*"
+  - "!dist-electron/electron/ipc/backup.ipc.*"
+  - "!dist-electron/electron/ipc/finance.ipc.*"
+  - "!dist-electron/electron/ipc/index.*"
+  - "!dist-electron/electron/ipc/masters.ipc.*"
+  - "!dist-electron/electron/ipc/transactions.ipc.*"
   - node_modules/**/*
   - "!node_modules/.prisma/**"
-  - "!node_modules/@prisma/client/**"
+  - "!node_modules/@prisma/**"
+  - "!node_modules/prisma/**"
   - "!node_modules/.cache/**"
   - "!node_modules/embedded-postgres/**"
   - "!node_modules/@embedded-postgres/**"
+  - "!node_modules/express/**"
+  - "!node_modules/pg/**"
+  - "!node_modules/multer/**"
+  - "!node_modules/dotenv/**"
+  - "!node_modules/cors/**"
+  - "!node_modules/helmet/**"
   - "package.json"
 
 extraResources:
-  - from: prisma/migrations
-    to: prisma/migrations
-  - from: node_modules/.prisma
-    to: node_modules/.prisma
-  - from: node_modules/@prisma/client
-    to: node_modules/@prisma/client
   - from: build
     to: build
 

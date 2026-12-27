@@ -26,7 +26,7 @@ import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Select } from '../components/ui/Select';
 import { SortableHeader, SortDirection } from '../components/ui/SortableHeader';
 import { useToast } from '../hooks/useToast';
-import { formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
+import { apiClient, formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
 
 type PaymentsTab = 'receivables' | 'history';
 
@@ -67,13 +67,13 @@ export const PaymentsPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUs
     try {
       const [pays, custs] = await Promise.all([
         unwrapApi(
-          window.api.payments.list({
+          apiClient.payments.list({
             search: search || undefined,
             partyType: 'CUSTOMER',
             paymentMode: (modeFilter || undefined) as PaymentMode | undefined,
           }),
         ),
-        unwrapApi(window.api.customers.list()),
+        unwrapApi(apiClient.customers.list()),
       ]);
       setPayments(pays);
       setCustomers(custs);
@@ -100,7 +100,7 @@ export const PaymentsPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUs
       try {
         const id = Number(idStr);
         const invs: SalesInvoiceDTO[] = await unwrapApi(
-          window.api.invoices.list({ customerId: id, status: 'FINALIZED' }),
+          apiClient.invoices.list({ customerId: id, status: 'FINALIZED' }),
         );
         setOpenBills(
           invs
@@ -187,7 +187,7 @@ export const PaymentsPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUs
     setSaving(true);
     try {
       await unwrapApi(
-        window.api.payments.create({
+        apiClient.payments.create({
           partyType: 'CUSTOMER',
           customerId: Number(partyId),
           paymentDate,
@@ -210,7 +210,7 @@ export const PaymentsPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUs
 
   const handleVoid = async (reason?: string) => {
     if (!voidTarget || !reason) return;
-    await unwrapApi(window.api.payments.voidPayment({ id: voidTarget.id, reason }));
+    await unwrapApi(apiClient.payments.voidPayment({ id: voidTarget.id, reason }));
     toast.success('Payment voided', 'Bill balances restored.');
     setVoidTarget(null);
     await loadAll();

@@ -24,7 +24,7 @@ import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Select } from '../components/ui/Select';
 import { SortableHeader, SortDirection } from '../components/ui/SortableHeader';
 import { useToast } from '../hooks/useToast';
-import { formatDateDDMMYYYY, unwrapApi } from '../lib/api';
+import { apiClient, formatDateDDMMYYYY, unwrapApi } from '../lib/api';
 
 export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser }) => {
   const canAdjust = hasPermission(currentUser.role, 'stock.adjust');
@@ -51,13 +51,13 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
     try {
       const [prods, movs] = await Promise.all([
         unwrapApi(
-          window.api.products.list({
+          apiClient.products.list({
             search: search || undefined,
             lowStockOnly: lowOnly,
             activeOnly: true,
           }),
         ),
-        unwrapApi(window.api.inventory.listMovements({ limit: 250 })),
+        unwrapApi(apiClient.inventory.listMovements({ limit: 250 })),
       ]);
       setProducts(prods);
       setMovements(movs);
@@ -100,7 +100,7 @@ export const StockPage: React.FC<{ currentUser: AuthUserDTO }> = ({ currentUser 
     setAdjSaving(true);
     try {
       await unwrapApi(
-        window.api.inventory.adjustStock({
+        apiClient.inventory.adjustStock({
           productId: Number(adjProductId),
           direction: adjDirection,
           qtyMilli: qtyToMilli(adjQty),

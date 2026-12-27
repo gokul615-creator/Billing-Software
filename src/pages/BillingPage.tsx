@@ -60,7 +60,7 @@ import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Select } from '../components/ui/Select';
 import { SortableHeader, SortDirection } from '../components/ui/SortableHeader';
 import { useToast } from '../hooks/useToast';
-import { formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
+import { apiClient, formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
 
 interface InvoiceLineDraft {
   lineId: string;
@@ -193,7 +193,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     try {
       const [invs, custs, prods, sett] = await Promise.all([
         unwrapApi(
-          window.api.invoices.list({
+          apiClient.invoices.list({
             search: search || undefined,
             status: (statusFilter || undefined) as 'DRAFT' | 'FINALIZED' | 'CANCELLED' | undefined,
             paymentStatus: (paymentFilter || undefined) as
@@ -206,9 +206,9 @@ export const BillingPage: React.FC<BillingPageProps> = ({
             toDate: toDate || undefined,
           }),
         ),
-        unwrapApi(window.api.customers.list()),
-        unwrapApi(window.api.products.list()),
-        unwrapApi(window.api.settings.get()),
+        unwrapApi(apiClient.customers.list()),
+        unwrapApi(apiClient.products.list()),
+        unwrapApi(apiClient.settings.get()),
       ]);
       const activeCusts = custs.filter((c) => c.isActive);
       const activeProds = prods.filter((p) => p.isActive);
@@ -455,8 +455,8 @@ export const BillingPage: React.FC<BillingPageProps> = ({
   const handleSelectWalkInRetail = async () => {
     try {
       const [walkIn, freshSettings] = await Promise.all([
-        unwrapApi(window.api.customers.ensureWalkInRetail()),
-        unwrapApi(window.api.settings.get()),
+        unwrapApi(apiClient.customers.ensureWalkInRetail()),
+        unwrapApi(apiClient.settings.get()),
       ]);
       setSettings(freshSettings);
       setCustomers((prev) =>
@@ -614,7 +614,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     try {
       const stateName = INDIAN_STATES.find((s) => s.code === quickCustStateCode)?.name ?? '';
       const created = await unwrapApi(
-        window.api.customers.create({
+        apiClient.customers.create({
           name: trimmedName,
           contactPerson: '',
           phone: trimmedPhone,
@@ -738,7 +738,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     setSaving(true);
     try {
       const saved = await unwrapApi(
-        window.api.invoices.save({
+        apiClient.invoices.save({
           id: editingDraftId,
           customerId: Number(customerId),
           invoiceDate,
@@ -780,7 +780,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         );
         if (printAfterSave) {
           try {
-            await unwrapApi(window.api.invoices.print(saved.id));
+            await unwrapApi(apiClient.invoices.print(saved.id));
           } catch (printErr) {
             toast.error(
               'Invoice saved, print failed',
@@ -812,7 +812,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
   const handleExportPdf = async (id: number) => {
     try {
-      const res = await unwrapApi(window.api.invoices.exportPdf(id));
+      const res = await unwrapApi(apiClient.invoices.exportPdf(id));
       if (res.filePath) {
         toast.success('PDF saved', res.filePath);
       }
@@ -823,7 +823,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
   const handlePrint = async (id: number) => {
     try {
-      await unwrapApi(window.api.invoices.print(id));
+      await unwrapApi(apiClient.invoices.print(id));
     } catch (err) {
       toast.error('Print failed', err instanceof Error ? err.message : undefined);
     }
@@ -831,7 +831,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
   const handleCancelInvoice = async (reason?: string) => {
     if (!cancelTarget || !reason) return;
-    await unwrapApi(window.api.invoices.cancel({ id: cancelTarget.id, reason }));
+    await unwrapApi(apiClient.invoices.cancel({ id: cancelTarget.id, reason }));
     toast.success('Invoice cancelled and stock restored');
     setCancelTarget(null);
     await loadAll();
@@ -839,7 +839,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
   const handleDeleteDraft = async (id: number) => {
     try {
-      await unwrapApi(window.api.invoices.deleteDraft(id));
+      await unwrapApi(apiClient.invoices.deleteDraft(id));
       if (editingDraftId === id) {
         resetToFreshBill(customers, products, settings);
       }

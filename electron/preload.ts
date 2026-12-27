@@ -4,6 +4,8 @@ import type { ElectronApi } from '../shared/types/api';
 const api: ElectronApi = {
   app: {
     getInfo: () => ipcRenderer.invoke('app:getInfo'),
+    getApiConfig: () => ipcRenderer.invoke('app:getApiConfig'),
+    setApiConfig: (apiBaseUrl: string) => ipcRenderer.invoke('app:setApiConfig', apiBaseUrl),
   },
   auth: {
     getStatus: () => ipcRenderer.invoke('auth:getStatus'),

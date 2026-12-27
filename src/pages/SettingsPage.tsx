@@ -21,7 +21,7 @@ import { LoadingState } from '../components/ui/LoadingState';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Select } from '../components/ui/Select';
 import { useToast } from '../hooks/useToast';
-import { formatDateTimeIST, unwrapApi } from '../lib/api';
+import { apiClient, formatDateTimeIST, unwrapApi } from '../lib/api';
 
 interface SettingsPageProps {
   onSettingsSaved?: (settings: BusinessSettingsDTO) => void;
@@ -34,22 +34,26 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<BusinessSettingsDTO | null>(null);
 
-  // Data Management / Backup state
+  // Data Management / Backup & Server URL state
   const [backups, setBackups] = useState<BackupLogDTO[]>([]);
   const [backupWorking, setBackupWorking] = useState(false);
   const [restoreConfirmOpen, setRestoreConfirmOpen] = useState(false);
   const [restoreTargetPath, setRestoreTargetPath] = useState<string | undefined>(undefined);
+  const [apiBaseUrlInput, setApiBaseUrlInput] = useState('');
+  const [savingApiUrl, setSavingApiUrl] = useState(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
-      const [sett, list] = await Promise.all([
-        unwrapApi(window.api.settings.get()),
-        unwrapApi(window.api.backup.list()),
+      const [sett, list, cfg] = await Promise.all([
+        unwrapApi(apiClient.settings.get()),
+        unwrapApi(apiClient.backup.list()),
+        unwrapApi(apiClient.app.getApiConfig()),
       ]);
       setForm(sett);
       setBackups(list);
+      setApiBaseUrlInput(cfg.apiBaseUrl);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load settings';
       setLoadError(msg);
@@ -77,7 +81,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
     if (!form) return;
     setSaving(true);
     try {
-      const updated = await unwrapApi(window.api.settings.update(form));
+      const updated = await unwrapApi(apiClient.settings.update(form));
       setForm(updated);
       onSettingsSaved?.(updated);
       toast.success('Settings saved', 'GARUDA PACKS configuration updated.');
@@ -108,9 +112,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
   const handleCreateBackup = async () => {
     setBackupWorking(true);
     try {
-      const created = await unwrapApi(window.api.backup.createNow('Manual backup from Settings'));
+      const created = await unwrapApi(apiClient.backup.createNow('Manual backup from Settings'));
       toast.success('Database backup created', created.fileName);
-      setBackups(await unwrapApi(window.api.backup.list()));
+      setBackups(await unwrapApi(apiClient.backup.list()));
     } catch (err) {
       toast.error('Backup failed', err instanceof Error ? err.message : undefined);
     } finally {
@@ -121,10 +125,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
   const handleExportBackup = async () => {
     setBackupWorking(true);
     try {
-      const res = await unwrapApi(window.api.backup.exportToPath());
+      const res = await unwrapApi(apiClient.backup.exportToPath());
       if (res.filePath) {
         toast.success('Backup exported', res.filePath);
-        setBackups(await unwrapApi(window.api.backup.list()));
+        setBackups(await unwrapApi(apiClient.backup.list()));
       }
     } catch (err) {
       toast.error('Export failed', err instanceof Error ? err.message : undefined);
@@ -134,7 +138,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
   };
 
   const handleRestoreConfirm = async () => {
-    const res = await unwrapApi(window.api.backup.restoreFromFile(restoreTargetPath));
+    const res = await unwrapApi(apiClient.backup.restoreFromFile(restoreTargetPath));
     toast.success('Database restored', `Safety snapshot saved: ${res.preRestoreBackup}`);
     setRestoreConfirmOpen(false);
     setRestoreTargetPath(undefined);
@@ -147,7 +151,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
     <div className="space-y-6">
       <PageHeader
         title="Settings & Backup"
-        subtitle="Manage GARUDA PACKS business details, invoice numbering, and local SQLite backups."
+        subtitle="Manage GARUDA PACKS business details, invoice numbering, cloud server URL, and JSON backup snapshots."
         actions={
           form ? (
             <Button
@@ -350,7 +354,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
           {/* 3. Data Management & Backups */}
           <Card
             title="Database Backup & Restore"
-            subtitle="Local SQLite backup history and recovery"
+            subtitle="Cloud JSON backup snapshots and recovery"
             actions={
               <div className="flex flex-wrap items-center gap-2">
                 <Button
@@ -360,7 +364,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
                   onClick={() => void handleExportBackup()}
                   loading={backupWorking}
                 >
-                  Export (.db)
+                  Export (.json)
                 </Button>
                 <Button
                   type="button"
@@ -368,12 +372,41 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
                   onClick={() => void handleCreateBackup()}
                   loading={backupWorking}
                 >
-                  Create Backup
+                  Create Snapshot
                 </Button>
               </div>
             }
           >
             <div className="space-y-4 p-5">
+              <div className="flex flex-wrap items-end gap-3 rounded-[12px] border border-olive-border bg-white p-4">
+                <div className="min-w-[260px] flex-1">
+                  <Input
+                    label="Cloud API Server URL"
+                    value={apiBaseUrlInput}
+                    onChange={(e) => setApiBaseUrlInput(e.target.value)}
+                    placeholder="https://garuda-packs-api.onrender.com"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  loading={savingApiUrl}
+                  onClick={async () => {
+                    setSavingApiUrl(true);
+                    try {
+                      const updatedCfg = await unwrapApi(apiClient.app.setApiConfig(apiBaseUrlInput));
+                      setApiBaseUrlInput(updatedCfg.apiBaseUrl);
+                      toast.success('Server URL updated', updatedCfg.apiBaseUrl);
+                    } catch (err) {
+                      toast.error('Invalid Server URL', err instanceof Error ? err.message : undefined);
+                    } finally {
+                      setSavingApiUrl(false);
+                    }
+                  }}
+                >
+                  Save Server URL
+                </Button>
+              </div>
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-olive-border bg-olive-pale/60 px-4 py-3 text-[13px]">
                 <span className="font-medium text-olive-muted">Last Backup Date</span>
                 <span className="font-semibold tabular-nums text-olive-dark">
@@ -442,7 +475,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onSettingsSaved }) =
                       Caution: Restore Replaces Current Business Data
                     </p>
                     <p className="mt-0.5 text-[12px] text-olive-ink">
-                      Restoring from a `.db` file overwrites your active invoices, stock, and
+                      Restoring from a `.json` backup snapshot overwrites your active invoices, stock, and
                       accounts. GARUDA PACKS saves a safety snapshot (`PRE_RESTORE`) first.
                     </p>
                   </div>

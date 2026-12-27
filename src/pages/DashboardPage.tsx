@@ -23,7 +23,7 @@ import { ErrorState } from '../components/ui/ErrorState';
 import { LoadingState } from '../components/ui/LoadingState';
 import { PageHeader } from '../components/ui/PageHeader';
 import { useToast } from '../hooks/useToast';
-import { formatDateDDMMYYYY, unwrapApi } from '../lib/api';
+import { apiClient, formatDateDDMMYYYY, unwrapApi } from '../lib/api';
 
 interface DashboardPageProps {
   onNavigate: (nav: NavKey) => void;
@@ -49,7 +49,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     setLoading(true);
     setLoadError(null);
     try {
-      const summary = await unwrapApi(window.api.dashboard.getSummary());
+      const summary = await unwrapApi(apiClient.dashboard.getSummary());
       setData(summary);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load daily summary';

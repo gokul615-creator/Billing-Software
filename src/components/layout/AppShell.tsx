@@ -129,6 +129,9 @@ interface AppShellProps {
   businessName: string;
   businessGstin?: string;
   logoDataUrl?: string;
+  networkOffline?: boolean;
+  networkMessage?: string | null;
+  onRetryConnection?: () => void;
   children: React.ReactNode;
 }
 
@@ -142,6 +145,9 @@ export const AppShell: React.FC<AppShellProps> = ({
   businessName: _businessName,
   businessGstin,
   logoDataUrl,
+  networkOffline = false,
+  networkMessage,
+  onRetryConnection,
   children,
 }) => {
   const visibleItems = NAV_ITEMS.filter((item) => hasPermission(currentUser.role, item.permission));
@@ -246,7 +252,9 @@ export const AppShell: React.FC<AppShellProps> = ({
           <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/10 pt-2 text-[12px] text-olive-light/80">
             <div className="flex min-w-0 items-center gap-1.5" title={businessGstin ? `GSTIN: ${businessGstin}` : undefined}>
               <HardDrive strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-olive-light" />
-              <span className="truncate font-medium">Offline Local</span>
+              <span className={`truncate font-medium ${networkOffline ? 'text-amber-300' : ''}`}>
+                {networkOffline ? 'Server Offline' : 'Cloud Live'}
+              </span>
             </div>
             {onOpenShortcuts && (
               <button
@@ -265,7 +273,29 @@ export const AppShell: React.FC<AppShellProps> = ({
       </aside>
 
       {/* Main Content Area */}
-      <main className="min-w-0 flex-1 overflow-y-auto px-4 py-4 xl:px-6 xl:py-6">{children}</main>
+      <main className="min-w-0 flex-1 overflow-y-auto px-4 py-4 xl:px-6 xl:py-6">
+        {networkOffline && (
+          <div
+            role="alert"
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[#E6B84C] bg-[#FFF4D6] px-4 py-2.5 text-[13px] text-[#8A5A00]"
+          >
+            <span>
+              <strong>No connection to server:</strong>{' '}
+              {networkMessage || 'Internet or API server is unreachable. Any unsaved bill on screen is preserved.'}
+            </span>
+            {onRetryConnection && (
+              <button
+                type="button"
+                onClick={onRetryConnection}
+                className="rounded-[6px] bg-[#8A5A00] px-3 py-1 text-[12px] font-semibold text-white hover:opacity-90"
+              >
+                Retry Connection
+              </button>
+            )}
+          </div>
+        )}
+        {children}
+      </main>
     </div>
   );
 };

@@ -22,7 +22,7 @@ import { LoadingState } from '../components/ui/LoadingState';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { useToast } from '../hooks/useToast';
-import { formatDateDDMMYYYY, unwrapApi } from '../lib/api';
+import { apiClient, formatDateDDMMYYYY, unwrapApi } from '../lib/api';
 
 interface EmployeesPageProps {
   currentUser: AuthUserDTO;
@@ -62,7 +62,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
     setLoading(true);
     setLoadError(null);
     try {
-      const list = await unwrapApi(window.api.employees.list());
+      const list = await unwrapApi(apiClient.employees.list());
       setUsers(list);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to load user accounts';
@@ -101,7 +101,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
     setSavingCreate(true);
     try {
       await unwrapApi(
-        window.api.employees.create({
+        apiClient.employees.create({
           username: newUsername.trim(),
           displayName: newDisplayName.trim(),
           password: newPassword,
@@ -134,7 +134,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
     setSavingEdit(true);
     try {
       await unwrapApi(
-        window.api.employees.update({
+        apiClient.employees.update({
           id: editingUser.id,
           displayName: editDisplayName.trim() || editingUser.username,
           isActive: editActive,
@@ -153,7 +153,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
   const handleConfirmToggleActive = async () => {
     if (!toggleTarget) return;
     await unwrapApi(
-      window.api.employees.update({
+      apiClient.employees.update({
         id: toggleTarget.id,
         displayName: toggleTarget.displayName,
         isActive: !toggleTarget.isActive,
@@ -184,7 +184,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ currentUser }) => 
     setSavingReset(true);
     try {
       await unwrapApi(
-        window.api.employees.resetPassword({
+        apiClient.employees.resetPassword({
           id: resetUser.id,
           newPassword: resetPassword,
         }),

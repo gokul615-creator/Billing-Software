@@ -19,7 +19,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { Select } from '../components/ui/Select';
 import { SortableHeader, SortDirection } from '../components/ui/SortableHeader';
 import { useToast } from '../hooks/useToast';
-import { formatDateDDMMYYYY, unwrapApi } from '../lib/api';
+import { apiClient, formatDateDDMMYYYY, unwrapApi } from '../lib/api';
 
 interface CustomerFormState {
   id?: number;
@@ -83,7 +83,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
     setLoadError(null);
     try {
       const data = await unwrapApi(
-        window.api.customers.list({
+        apiClient.customers.list({
           search: search || undefined,
           defaultPriceType: priceTypeFilter || undefined,
         }),
@@ -139,8 +139,8 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
     setLedgerLoading(true);
     try {
       const [invs, pays] = await Promise.all([
-        unwrapApi(window.api.invoices.list({ customerId: c.id })),
-        unwrapApi(window.api.payments.list({ partyType: 'CUSTOMER', customerId: c.id })),
+        unwrapApi(apiClient.invoices.list({ customerId: c.id })),
+        unwrapApi(apiClient.payments.list({ partyType: 'CUSTOMER', customerId: c.id })),
       ]);
       setLedgerInvoices(invs);
       setLedgerPayments(pays);
@@ -172,10 +172,10 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
         notes: '',
       };
       if (form.id) {
-        await unwrapApi(window.api.customers.update({ ...payload, id: form.id }));
+        await unwrapApi(apiClient.customers.update({ ...payload, id: form.id }));
         toast.success('Customer updated');
       } else {
-        await unwrapApi(window.api.customers.create(payload));
+        await unwrapApi(apiClient.customers.create(payload));
         toast.success('Customer added');
       }
       setModalOpen(false);
@@ -189,7 +189,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
 
   const handleToggle = async () => {
     if (!toggleTarget) return;
-    await unwrapApi(window.api.customers.toggleActive(toggleTarget.id, !toggleTarget.isActive));
+    await unwrapApi(apiClient.customers.toggleActive(toggleTarget.id, !toggleTarget.isActive));
     toast.success(toggleTarget.isActive ? 'Customer deactivated' : 'Customer reactivated');
     setToggleTarget(null);
     await loadCustomers();
@@ -197,7 +197,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    await unwrapApi(window.api.customers.delete(deleteTarget.id));
+    await unwrapApi(apiClient.customers.delete(deleteTarget.id));
     toast.success('Customer deleted');
     setDeleteTarget(null);
     await loadCustomers();

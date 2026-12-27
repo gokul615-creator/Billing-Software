@@ -5,6 +5,7 @@ import { GarudaLogo } from '../components/common/GarudaLogo';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
+import { apiClient } from '../lib/api';
 
 interface LoginPageProps {
   needsInitialAdminSetup: boolean;
@@ -57,12 +58,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setSubmitting(true);
     try {
       const res = needsInitialAdminSetup
-        ? await window.api.auth.setupInitialAdmin({
+        ? await apiClient.auth.setupInitialAdmin({
             username: trimmedUsername,
             displayName: displayName.trim(),
             password,
           })
-        : await window.api.auth.login({
+        : await apiClient.auth.login({
             username: trimmedUsername,
             password,
           });

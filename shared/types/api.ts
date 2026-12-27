@@ -638,6 +638,10 @@ export interface AppInfoDTO {
 export interface ElectronApi {
   app: {
     getInfo: () => Promise<ApiResult<AppInfoDTO>>;
+    getApiConfig: () => Promise<
+      ApiResult<{ apiBaseUrl: string; source: 'env' | 'userData' | 'default' }>
+    >;
+    setApiConfig: (apiBaseUrl: string) => Promise<ApiResult<{ apiBaseUrl: string }>>;
   };
   auth: {
     getStatus: () => Promise<ApiResult<AuthStatusDTO>>;

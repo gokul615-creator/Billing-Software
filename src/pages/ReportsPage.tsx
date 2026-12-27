@@ -21,7 +21,7 @@ import { LoadingState } from '../components/ui/LoadingState';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Select } from '../components/ui/Select';
 import { useToast } from '../hooks/useToast';
-import { formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
+import { apiClient, formatDateDDMMYYYY, formatLocalDateInput, unwrapApi } from '../lib/api';
 
 type ReportTab = CsvReportTab;
 
@@ -61,24 +61,24 @@ export const ReportsPage: React.FC = () => {
     try {
       if (tab === 'dailySales') {
         setSalesReport(
-          await unwrapApi(window.api.reports.sales({ fromDate, toDate, groupBy: 'DAY' })),
+          await unwrapApi(apiClient.reports.sales({ fromDate, toDate, groupBy: 'DAY' })),
         );
       } else if (tab === 'monthlySales') {
         setSalesReport(
-          await unwrapApi(window.api.reports.sales({ fromDate, toDate, groupBy: 'MONTH' })),
+          await unwrapApi(apiClient.reports.sales({ fromDate, toDate, groupBy: 'MONTH' })),
         );
       } else if (tab === 'purchases') {
         setPurchaseReport(
-          await unwrapApi(window.api.reports.purchases({ fromDate, toDate, groupBy: 'DAY' })),
+          await unwrapApi(apiClient.reports.purchases({ fromDate, toDate, groupBy: 'DAY' })),
         );
       } else if (tab === 'currentStock' || tab === 'lowStock') {
-        setStockReport(await unwrapApi(window.api.reports.stock()));
+        setStockReport(await unwrapApi(apiClient.reports.stock()));
       } else if (tab === 'customerOutstanding') {
-        const c = await unwrapApi(window.api.customers.list());
+        const c = await unwrapApi(apiClient.customers.list());
         setCustomers(c.filter((x) => x.outstandingPaise > 0));
       } else if (tab === 'gst') {
         setGstReport(
-          await unwrapApi(window.api.reports.gst({ fromDate, toDate, groupBy: 'DAY' })),
+          await unwrapApi(apiClient.reports.gst({ fromDate, toDate, groupBy: 'DAY' })),
         );
       }
     } catch (err) {
@@ -112,7 +112,7 @@ export const ReportsPage: React.FC = () => {
 
       if (headers.length === 0) return;
       const res = await unwrapApi(
-        window.api.reports.exportCsv({ defaultFileName, headers, rows }),
+        apiClient.reports.exportCsv({ defaultFileName, headers, rows }),
       );
       if (res.filePath) {
         toast.success('CSV exported', res.filePath);
@@ -153,7 +153,7 @@ export const ReportsPage: React.FC = () => {
       </body></html>`;
 
       const res = await unwrapApi(
-        window.api.reports.exportPdf({
+        apiClient.reports.exportPdf({
           defaultFileName: `garuda-packs-${tab}-${toDate}.pdf`,
           title: `Export ${titleMap[tab]}`,
           html,

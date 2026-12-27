@@ -45,7 +45,7 @@ import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Select } from '../components/ui/Select';
 import { SortableHeader, SortDirection } from '../components/ui/SortableHeader';
 import { useToast } from '../hooks/useToast';
-import { unwrapApi } from '../lib/api';
+import { apiClient, unwrapApi } from '../lib/api';
 
 interface ProductFormState {
   id?: number;
@@ -145,14 +145,14 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     try {
       const [prods, cats] = await Promise.all([
         unwrapApi(
-          window.api.products.list({
+          apiClient.products.list({
             search: search || undefined,
             categoryId: categoryFilter ? Number(categoryFilter) : undefined,
             lowStockOnly,
             priceMissing: priceMissingFilter || undefined,
           }),
         ),
-        unwrapApi(window.api.categories.list()),
+        unwrapApi(apiClient.categories.list()),
       ]);
       setProducts(prods);
       setCategories(cats);
@@ -259,7 +259,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
       if (form.id) {
         await unwrapApi(
-          window.api.products.update({
+          apiClient.products.update({
             ...basePayload,
             id: form.id,
             isActive: form.isActive,
@@ -268,7 +268,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         toast.success('Product updated');
       } else {
         await unwrapApi(
-          window.api.products.create({
+          apiClient.products.create({
             ...basePayload,
             stockMilli: qtyToMilli(form.stockQty || '0'),
           }),
@@ -286,7 +286,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   const handleToggleActive = async () => {
     if (!toggleTarget) return;
-    await unwrapApi(window.api.products.toggleActive(toggleTarget.id, !toggleTarget.isActive));
+    await unwrapApi(apiClient.products.toggleActive(toggleTarget.id, !toggleTarget.isActive));
     toast.success(toggleTarget.isActive ? 'Product deactivated' : 'Product reactivated');
     setToggleTarget(null);
     await loadData();
@@ -294,7 +294,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   const handleDeleteProduct = async () => {
     if (!deleteTarget) return;
-    await unwrapApi(window.api.products.delete(deleteTarget.id));
+    await unwrapApi(apiClient.products.delete(deleteTarget.id));
     toast.success('Product deleted');
     setDeleteTarget(null);
     await loadData();
@@ -308,7 +308,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     try {
       if (catEditId) {
         await unwrapApi(
-          window.api.categories.update({
+          apiClient.categories.update({
             id: catEditId,
             name: catName.trim(),
             description: catDesc.trim(),
@@ -317,7 +317,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         toast.success('Category updated');
       } else {
         await unwrapApi(
-          window.api.categories.create({
+          apiClient.categories.create({
             name: catName.trim(),
             description: catDesc.trim(),
           }),
@@ -337,7 +337,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   const handleDeleteCategory = async () => {
     if (!catDeleteTarget) return;
-    await unwrapApi(window.api.categories.delete(catDeleteTarget.id));
+    await unwrapApi(apiClient.categories.delete(catDeleteTarget.id));
     toast.success('Category deleted');
     setCatDeleteTarget(null);
     if (categoryFilter === String(catDeleteTarget.id)) {
@@ -349,7 +349,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const handleChooseImportFile = async () => {
     setBulkLoading(true);
     try {
-      const preview = await unwrapApi(window.api.products.previewBulkImport());
+      const preview = await unwrapApi(apiClient.products.previewBulkImport());
       if (preview.filePath) {
         setBulkPreview(preview);
         setBulkPreviewTab('matched');
@@ -366,7 +366,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     setBulkApplying(true);
     try {
       const res = await unwrapApi(
-        window.api.products.applyBulkImport({
+        apiClient.products.applyBulkImport({
           rows: bulkPreview.matched.map((r) => ({
             productId: r.productId,
             newWholesalePaise: r.newWholesalePaise,
@@ -434,7 +434,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     setBulkApplying(true);
     try {
       const res = await unwrapApi(
-        window.api.products.applyRupeePriceChange({
+        apiClient.products.applyRupeePriceChange({
           productIds: selectedIds,
           target: rupeeTarget,
           direction: rupeeDirection,

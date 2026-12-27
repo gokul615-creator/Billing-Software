@@ -2,12 +2,7 @@ import { app, BrowserWindow, screen, session } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { disconnectDatabase, getDb, initDatabaseClient } from './database/client';
-import { runEmbeddedMigrations } from './database/migrator';
-import { ensureDefaultSeedData } from './database/seed';
-import { registerAllIpcHandlers } from './ipc';
-import { authService } from './security/auth.service';
-import { backupService } from './services/backup.service';
+import { registerHttpAdapterIpcHandlers } from './ipc/http-adapter';
 import { initLogger, logger } from './utils/logger';
 import { getAppPaths } from './utils/paths';
 import {
@@ -319,13 +314,7 @@ if (!gotLock) {
       });
 
       configureSecurityHeaders();
-
-      const prisma = await initDatabaseClient(paths.dbPath);
-      await runEmbeddedMigrations(prisma, paths.migrationsDir);
-      await ensureDefaultSeedData(prisma);
-      authService.configureSessionStorage(paths.userData);
-
-      registerAllIpcHandlers();
+      registerHttpAdapterIpcHandlers(paths.userData);
       await createWindow(paths.userData);
     } catch (error) {
       logger.error('Failed to bootstrap application', error);
@@ -333,23 +322,7 @@ if (!gotLock) {
     }
   });
 
-  app.on('window-all-closed', async () => {
-    try {
-      const db = getDb();
-      const settings = await db.businessSettings.findUnique({ where: { id: 1 } });
-      if (settings?.autoBackupOnExit) {
-        const paths = getAppPaths();
-        await backupService.createBackup({
-          backupsDir: paths.backupsDir,
-          type: 'AUTO',
-          notes: 'Automatic backup on exit',
-        });
-      }
-    } catch (err) {
-      logger.warn('Auto-backup on exit skipped', err);
-    }
-
-    await disconnectDatabase();
+  app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') {
       app.quit();
     }

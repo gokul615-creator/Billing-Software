@@ -1,4 +1,13 @@
 import type { ApiResult } from '@shared/types/api';
+export {
+  apiClient,
+  configureWebTokenStore,
+  getWebApiBaseUrl,
+  isBrowserWebRuntime,
+  isDesktopBridgeAvailable,
+  setWebApiBaseUrl,
+  subscribeNetworkStatus,
+} from './api-client';
 
 export class ApiClientError extends Error {
   public readonly code: string;
