@@ -60,10 +60,10 @@ export const customerService = {
         ...(q
           ? {
               OR: [
-                { name: { contains: q } },
-                { phone: { contains: q } },
-                { gstin: { contains: q } },
-                { city: { contains: q } },
+                { name: { contains: q, mode: 'insensitive' } },
+                { phone: { contains: q, mode: 'insensitive' } },
+                { gstin: { contains: q, mode: 'insensitive' } },
+                { city: { contains: q, mode: 'insensitive' } },
               ],
             }
           : {}),
@@ -315,7 +315,7 @@ export const customerService = {
         OR: [
           { name: 'Walk-in Retail Customer' },
           { name: 'Walk-in / Retail' },
-          { name: { contains: 'Walk-in' } },
+          { name: { contains: 'Walk-in', mode: 'insensitive' } },
         ],
       },
       orderBy: { id: 'asc' },

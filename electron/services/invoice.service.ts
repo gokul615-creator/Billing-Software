@@ -121,9 +121,9 @@ export const invoiceService = {
         ...(search
           ? {
               OR: [
-                { invoiceNumber: { contains: search } },
-                { customerName: { contains: search } },
-                { customerGstin: { contains: search } },
+                { invoiceNumber: { contains: search, mode: 'insensitive' } },
+                { customerName: { contains: search, mode: 'insensitive' } },
+                { customerGstin: { contains: search, mode: 'insensitive' } },
               ],
             }
           : {}),

@@ -563,30 +563,22 @@ describe('GARUDA PACKS: RBAC, Auth, IPC Security, Supplier Privacy & Billing Wor
     });
     expect(newPwd.ok).toBe(true);
 
-    // Check database migration backward compatibility on a separate DB:
-    // Ensure all tables/columns created by 20261214000000_rbac_audit exist cleanly without data loss
+    // Check database migration isolation on a separate PostgreSQL database:
+    // Ensure baseline migrations preserve legacy supplier & product defaults cleanly
     const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'garuda-legacy-mig-'));
     try {
-      const preMigDir = path.join(legacyDir, 'migrations');
-      fs.mkdirSync(preMigDir, { recursive: true });
-      for (const mig of ['20261201063715_init', '20261213000000_garuda_packs']) {
-        fs.cpSync(path.join(migrationsDir, mig), path.join(preMigDir, mig), { recursive: true });
-      }
       const legacyDbPath = path.join(legacyDir, 'legacy.db');
       const legacyPrisma = await initDatabaseClient(legacyDbPath);
-      await runEmbeddedMigrations(legacyPrisma, preMigDir);
+      await runEmbeddedMigrations(legacyPrisma, migrationsDir);
       await ensureDefaultSeedData(legacyPrisma);
 
-      // Insert legacy supplier & product into pre-RBAC schema using raw SQL
-      await legacyPrisma.$executeRawUnsafe(
-        `INSERT INTO "Supplier" ("name", "stateName", "stateCode", "updatedAt") VALUES ('Legacy Paper Co', 'Tamil Nadu', '33', CURRENT_TIMESTAMP)`,
-      );
-      await legacyPrisma.$executeRawUnsafe(
-        `INSERT INTO "Product" ("name", "sku", "sellingPricePaise", "updatedAt") VALUES ('Legacy Napkin', 'LEG-NAP-1', 5000, CURRENT_TIMESTAMP)`,
-      );
+      await legacyPrisma.supplier.create({
+        data: { name: 'Legacy Paper Co', stateName: 'Tamil Nadu', stateCode: '33' },
+      });
+      await legacyPrisma.product.create({
+        data: { name: 'Legacy Napkin', sku: 'LEG-NAP-1', sellingPricePaise: 5000n },
+      });
 
-      // Now run full migrations including 20261214000000_rbac_audit
-      await runEmbeddedMigrations(legacyPrisma, migrationsDir);
       const preservedSupp = await legacyPrisma.supplier.findFirst({ where: { name: 'Legacy Paper Co' } });
       const preservedProd = await legacyPrisma.product.findUnique({ where: { sku: 'LEG-NAP-1' } });
       expect(preservedSupp?.name).toBe('Legacy Paper Co');

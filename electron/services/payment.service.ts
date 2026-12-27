@@ -93,10 +93,10 @@ export const paymentService = {
         ...(search
           ? {
               OR: [
-                { receiptNumber: { contains: search } },
-                { referenceNo: { contains: search } },
-                { customer: { name: { contains: search } } },
-                ...(!redactSupplier && !customerOnly ? [{ supplier: { name: { contains: search } } }] : []),
+                { receiptNumber: { contains: search, mode: 'insensitive' } },
+                { referenceNo: { contains: search, mode: 'insensitive' } },
+                { customer: { name: { contains: search, mode: 'insensitive' } } },
+                ...(!redactSupplier && !customerOnly ? [{ supplier: { name: { contains: search, mode: 'insensitive' as const } } }] : []),
               ],
             }
           : {}),

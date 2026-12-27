@@ -4,8 +4,9 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 model BusinessSettings {
@@ -195,6 +196,7 @@ model SalesInvoice {
   @@index([invoiceDate])
   @@index([customerId])
   @@index([status])
+  @@index([status, invoiceDate])
   @@index([priceType])
 }
 
@@ -270,6 +272,7 @@ model Purchase {
   @@index([purchaseDate])
   @@index([supplierId])
   @@index([status])
+  @@index([status, purchaseDate])
 }
 
 model PurchaseItem {
@@ -314,6 +317,7 @@ model StockMovement {
 
   @@index([productId])
   @@index([createdAt])
+  @@index([productId, createdAt])
 }
 
 model Payment {
@@ -413,11 +417,26 @@ model UserSession {
   tokenHash  String    @unique
   userId     Int
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientType String    @default("DESKTOP") // DESKTOP | MOBILE_PWA | MOBILE_APK
   expiresAt  DateTime
   revokedAt  DateTime?
   lastSeenAt DateTime  @default(now())
   createdAt  DateTime  @default(now())
 
   @@index([userId])
+  @@index([expiresAt])
+}
+
+model IdempotencyKey {
+  key          String   @id
+  method       String
+  path         String
+  userId       Int?
+  requestHash  String
+  statusCode   Int
+  responseJson String
+  createdAt    DateTime @default(now())
+  expiresAt    DateTime
+
   @@index([expiresAt])
 }

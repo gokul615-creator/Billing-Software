@@ -102,9 +102,9 @@ export const purchaseService = {
         ...(search
           ? {
               OR: [
-                { purchaseNumber: { contains: search } },
-                { supplierInvoiceNo: { contains: search } },
-                ...(!redact ? [{ supplierName: { contains: search } }] : []),
+                { purchaseNumber: { contains: search, mode: 'insensitive' } },
+                { supplierInvoiceNo: { contains: search, mode: 'insensitive' } },
+                ...(!redact ? [{ supplierName: { contains: search, mode: 'insensitive' as const } }] : []),
               ],
             }
           : {}),

@@ -46,10 +46,10 @@ export const supplierService = {
       where: q
         ? {
             OR: [
-              { name: { contains: q } },
-              { phone: { contains: q } },
-              { gstin: { contains: q } },
-              { city: { contains: q } },
+              { name: { contains: q, mode: 'insensitive' } },
+              { phone: { contains: q, mode: 'insensitive' } },
+              { gstin: { contains: q, mode: 'insensitive' } },
+              { city: { contains: q, mode: 'insensitive' } },
             ],
           }
         : undefined,

@@ -4,8 +4,9 @@ import path from 'node:path';
 import { logger } from '../utils/logger';
 
 /**
- * Splits a SQLite migration script into individual executable SQL statements,
- * respecting single/double-quoted strings and `--` line comments.
+ * Splits a PostgreSQL migration script into individual executable SQL statements,
+ * respecting single/double-quoted strings, PostgreSQL `$$...$$` dollar-quoted blocks,
+ * and `--` line comments.
  */
 export function splitSqlStatements(sql: string): string[] {
   const statements: string[] = [];
@@ -13,6 +14,7 @@ export function splitSqlStatements(sql: string): string[] {
   let inSingleQuote = false;
   let inDoubleQuote = false;
   let inLineComment = false;
+  let dollarTag: string | null = null;
 
   for (let i = 0; i < sql.length; i++) {
     const ch = sql[i];
@@ -25,10 +27,32 @@ export function splitSqlStatements(sql: string): string[] {
       continue;
     }
 
+    if (dollarTag !== null) {
+      if (sql.startsWith(dollarTag, i)) {
+        current += dollarTag;
+        i += dollarTag.length - 1;
+        dollarTag = null;
+        continue;
+      }
+      current += ch;
+      continue;
+    }
+
     if (!inSingleQuote && !inDoubleQuote && ch === '-' && next === '-') {
       inLineComment = true;
       i++;
       continue;
+    }
+
+    if (!inSingleQuote && !inDoubleQuote && ch === '$') {
+      const rest = sql.slice(i);
+      const tagMatch = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(rest);
+      if (tagMatch) {
+        dollarTag = tagMatch[0];
+        current += dollarTag;
+        i += dollarTag.length - 1;
+        continue;
+      }
     }
 
     if (ch === "'" && !inDoubleQuote) {
@@ -74,9 +98,9 @@ export async function runEmbeddedMigrations(
 ): Promise<string[]> {
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS "_app_migrations" (
-      "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+      "id" SERIAL NOT NULL PRIMARY KEY,
       "name" TEXT NOT NULL UNIQUE,
-      "applied_at" TEXT NOT NULL DEFAULT (datetime('now'))
+      "applied_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
 
@@ -103,7 +127,7 @@ export async function runEmbeddedMigrations(
     const sqlPath = path.join(migrationsDir, dirName, 'migration.sql');
     if (!fs.existsSync(sqlPath)) continue;
 
-    const sql = fs.readFileSync(sqlPath, 'utf8');
+    const sql = fs.readFileSync(sqlPath, 'utf8').replace(/^\uFEFF/, '');
     const statements = splitSqlStatements(sql);
 
     await prisma.$transaction(async (tx) => {
@@ -111,13 +135,13 @@ export async function runEmbeddedMigrations(
         await tx.$executeRawUnsafe(stmt);
       }
       await tx.$executeRawUnsafe(
-        'INSERT INTO "_app_migrations" ("name") VALUES (?)',
+        'INSERT INTO "_app_migrations" ("name") VALUES ($1)',
         dirName,
       );
     });
 
     newlyApplied.push(dirName);
-    logger.info('Applied SQLite migration', { migration: dirName });
+    logger.info('Applied PostgreSQL migration', { migration: dirName });
   }
 
   return newlyApplied;

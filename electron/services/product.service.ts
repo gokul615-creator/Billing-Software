@@ -91,10 +91,10 @@ export const productService = {
       ...(search
         ? {
             OR: [
-              { name: { contains: search } },
-              { sku: { contains: search } },
-              { hsnCode: { contains: search } },
-              { barcode: { contains: search } },
+              { name: { contains: search, mode: 'insensitive' } },
+              { sku: { contains: search, mode: 'insensitive' } },
+              { hsnCode: { contains: search, mode: 'insensitive' } },
+              { barcode: { contains: search, mode: 'insensitive' } },
             ],
           }
         : {}),
