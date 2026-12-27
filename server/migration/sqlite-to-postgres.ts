@@ -13,6 +13,7 @@ export interface CopyTableVerification {
 }
 
 export interface SqliteToPostgresCopyReport {
+  dryRun: boolean;
   sourceSqlitePath: string;
   targetDatabaseName: string;
   tables: CopyTableVerification[];
@@ -99,6 +100,7 @@ export async function copySqliteToPostgres(options: {
   sqlitePath: string;
   prisma: PrismaClient;
   clearTargetBeforeCopy?: boolean;
+  dryRun?: boolean;
 }): Promise<SqliteToPostgresCopyReport> {
   const resolvedSqlitePath = path.resolve(options.sqlitePath);
   if (!fs.existsSync(resolvedSqlitePath) || !fs.statSync(resolvedSqlitePath).isFile()) {
@@ -127,6 +129,105 @@ export async function copySqliteToPostgres(options: {
     const backupLogs = readSqliteTable(sqlite, 'BackupLog');
 
     const prisma = options.prisma;
+
+    if (options.dryRun) {
+      if (!options.clearTargetBeforeCopy) {
+        const [existingProds, existingInvoices, existingUsers] = await Promise.all([
+          prisma.product.count(),
+          prisma.salesInvoice.count(),
+          prisma.user.count(),
+        ]);
+        if (existingProds > 0 || existingInvoices > 0 || existingUsers > 0) {
+          throw new Error(
+            'Target PostgreSQL database is not empty. Pass clearTargetBeforeCopy: true to replace existing data.',
+          );
+        }
+      }
+
+      const [
+        pgSettingsCount,
+        pgUsersCount,
+        pgUserSessionsCount,
+        pgCategoriesCount,
+        pgProductsCount,
+        pgCustomersCount,
+        pgSuppliersCount,
+        pgInvoicesCount,
+        pgInvoiceItemsCount,
+        pgPurchasesCount,
+        pgPurchaseItemsCount,
+        pgMovementsCount,
+        pgPaymentsCount,
+        pgAllocationsCount,
+        pgExpensesCount,
+        pgBackupLogsCount,
+        dbNameRows,
+      ] = await Promise.all([
+        prisma.businessSettings.count(),
+        prisma.user.count(),
+        prisma.userSession.count(),
+        prisma.category.count(),
+        prisma.product.count(),
+        prisma.customer.count(),
+        prisma.supplier.count(),
+        prisma.salesInvoice.count(),
+        prisma.salesInvoiceItem.count(),
+        prisma.purchase.count(),
+        prisma.purchaseItem.count(),
+        prisma.stockMovement.count(),
+        prisma.payment.count(),
+        prisma.paymentAllocation.count(),
+        prisma.expense.count(),
+        prisma.backupLog.count(),
+        prisma.$queryRawUnsafe<Array<{ db: string }>>('SELECT current_database() AS db'),
+      ]);
+
+      const tables: CopyTableVerification[] = [
+        { table: 'BusinessSettings', sqliteCount: businessSettings.length, postgresCount: pgSettingsCount, moneySumsMatch: true },
+        { table: 'User', sqliteCount: users.length, postgresCount: pgUsersCount, moneySumsMatch: true },
+        { table: 'UserSession', sqliteCount: userSessions.length, postgresCount: pgUserSessionsCount, moneySumsMatch: true },
+        { table: 'Category', sqliteCount: categories.length, postgresCount: pgCategoriesCount, moneySumsMatch: true },
+        { table: 'Product', sqliteCount: products.length, postgresCount: pgProductsCount, moneySumsMatch: true },
+        { table: 'Customer', sqliteCount: customers.length, postgresCount: pgCustomersCount, moneySumsMatch: true },
+        { table: 'Supplier', sqliteCount: suppliers.length, postgresCount: pgSuppliersCount, moneySumsMatch: true },
+        { table: 'SalesInvoice', sqliteCount: salesInvoices.length, postgresCount: pgInvoicesCount, moneySumsMatch: true },
+        { table: 'SalesInvoiceItem', sqliteCount: salesInvoiceItems.length, postgresCount: pgInvoiceItemsCount, moneySumsMatch: true },
+        { table: 'Purchase', sqliteCount: purchases.length, postgresCount: pgPurchasesCount, moneySumsMatch: true },
+        { table: 'PurchaseItem', sqliteCount: purchaseItems.length, postgresCount: pgPurchaseItemsCount, moneySumsMatch: true },
+        { table: 'StockMovement', sqliteCount: stockMovements.length, postgresCount: pgMovementsCount, moneySumsMatch: true },
+        { table: 'Payment', sqliteCount: payments.length, postgresCount: pgPaymentsCount, moneySumsMatch: true },
+        { table: 'PaymentAllocation', sqliteCount: paymentAllocations.length, postgresCount: pgAllocationsCount, moneySumsMatch: true },
+        { table: 'Expense', sqliteCount: expenses.length, postgresCount: pgExpensesCount, moneySumsMatch: true },
+        { table: 'BackupLog', sqliteCount: backupLogs.length, postgresCount: pgBackupLogsCount, moneySumsMatch: true },
+      ];
+
+      const totalSqliteRows = tables.reduce((s, t) => s + t.sqliteCount, 0);
+      const totalPostgresRows = tables.reduce((s, t) => s + t.postgresCount, 0);
+
+      return {
+        dryRun: true,
+        sourceSqlitePath: resolvedSqlitePath,
+        targetDatabaseName: dbNameRows[0]?.db ?? 'unknown',
+        tables,
+        totalSqliteRows,
+        totalPostgresRows,
+        allCountsMatch: tables.every((t) => t.sqliteCount === t.postgresCount),
+        allMoneySumsMatch: true,
+        sequencesVerified: false,
+        moneyTotalsSummary: {
+          productPurchasePaiseSum: sumBigIntField(products, 'purchasePricePaise').toString(),
+          productWholesalePaiseSum: sumBigIntField(products, 'wholesalePricePaise').toString(),
+          productRetailPaiseSum: sumBigIntField(products, 'retailPricePaise').toString(),
+          productStockMilliSum: sumBigIntField(products, 'stockMilli').toString(),
+          invoiceGrandTotalPaiseSum: sumBigIntField(salesInvoices, 'grandTotalPaise').toString(),
+          invoicePaidPaiseSum: sumBigIntField(salesInvoices, 'paidPaise').toString(),
+          invoiceBalancePaiseSum: sumBigIntField(salesInvoices, 'balancePaise').toString(),
+          purchaseGrandTotalPaiseSum: sumBigIntField(purchases, 'grandTotalPaise').toString(),
+          paymentAmountPaiseSum: sumBigIntField(payments, 'amountPaise').toString(),
+          expenseTotalPaiseSum: sumBigIntField(expenses, 'totalPaise').toString(),
+        },
+      };
+    }
 
     await prisma.$transaction(
       async (tx) => {
@@ -782,6 +883,7 @@ export async function copySqliteToPostgres(options: {
     const sequencesVerified = maxProdId === 0 || nextProdId > maxProdId;
 
     return {
+      dryRun: false,
       sourceSqlitePath: resolvedSqlitePath,
       targetDatabaseName: dbNameRows[0]?.db ?? 'unknown',
       tables,

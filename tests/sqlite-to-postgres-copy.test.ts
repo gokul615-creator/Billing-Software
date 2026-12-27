@@ -194,14 +194,25 @@ describe('One-Time SQLite-to-PostgreSQL Copy Tool Verification', () => {
     }
   });
 
-  it('copies all SQLite tables cleanly into PostgreSQL in FK order, resets sequences, and verifies exact counts & money totals', async () => {
+  it('supports dryRun without writing to PostgreSQL, then copies all SQLite tables cleanly in FK order, resets sequences, and verifies exact counts & money totals', async () => {
     const prisma = await initDatabaseClient(pgKey);
     await runEmbeddedMigrations(prisma, migrationsDir);
+
+    const dryReport = await copySqliteToPostgres({
+      sqlitePath: sqliteFile,
+      prisma,
+      dryRun: true,
+    });
+    expect(dryReport.dryRun).toBe(true);
+    expect(dryReport.totalSqliteRows).toBeGreaterThan(0);
+    expect(dryReport.totalPostgresRows).toBe(0);
+    expect(dryReport.moneyTotalsSummary.invoiceGrandTotalPaiseSum).toBe('100000');
 
     const report = await copySqliteToPostgres({
       sqlitePath: sqliteFile,
       prisma,
     });
+    expect(report.dryRun).toBe(false);
 
     expect(report.allCountsMatch).toBe(true);
     expect(report.allMoneySumsMatch).toBe(true);

@@ -5,10 +5,11 @@ import { copySqliteToPostgres } from '../server/migration/sqlite-to-postgres';
 async function main(): Promise<void> {
   const sqlitePath = process.argv[2];
   const clearTarget = process.argv.includes('--clear');
+  const dryRun = process.argv.includes('--dry-run');
   const targetUrl = process.env.DIRECT_URL || process.env.DATABASE_URL;
 
   if (!sqlitePath) {
-    console.error('Usage: npx tsx scripts/copy-sqlite-to-postgres.ts <path-to-copy.db> [--clear]');
+    console.error('Usage: node dist-server/scripts/copy-sqlite-to-postgres.js <path-to-copy.db> [--dry-run] [--clear]');
     process.exit(1);
   }
   if (!targetUrl) {
@@ -26,9 +27,10 @@ async function main(): Promise<void> {
       sqlitePath,
       prisma,
       clearTargetBeforeCopy: clearTarget,
+      dryRun,
     });
     console.log(JSON.stringify(report, null, 2));
-    if (!report.allCountsMatch || !report.allMoneySumsMatch || !report.sequencesVerified) {
+    if (!report.dryRun && (!report.allCountsMatch || !report.allMoneySumsMatch || !report.sequencesVerified)) {
       process.exitCode = 1;
     }
   } finally {
