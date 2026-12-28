@@ -273,4 +273,28 @@ describe('HTTP API Security, RBAC, Mobile View-Only Lock, Idempotency & Rate Lim
       .set('Authorization', `Bearer ${employeeToken}`);
     expect(empAfterDeactivate.status).toBe(401);
   });
+
+  it('allows same-origin browser module/CORS requests behind HTTPS proxy and returns JSON 403 for disallowed origins', async () => {
+    const sameOriginRes = await request(app)
+      .get('/api/v1/health')
+      .set('Host', 'garuda-packs-api.onrender.com')
+      .set('X-Forwarded-Proto', 'https')
+      .set('Origin', 'https://garuda-packs-api.onrender.com');
+    expect(sameOriginRes.status).toBe(200);
+    expect(sameOriginRes.headers['access-control-allow-origin']).toBe(
+      'https://garuda-packs-api.onrender.com',
+    );
+
+    const evilRes = await request(app)
+      .get('/api/v1/health')
+      .set('Host', 'garuda-packs-api.onrender.com')
+      .set('X-Forwarded-Proto', 'https')
+      .set('Origin', 'https://evil.example');
+    expect(evilRes.status).toBe(403);
+    expect(evilRes.headers['content-type']).toMatch(/application\/json/i);
+    expect(evilRes.body).toEqual({
+      ok: false,
+      error: { code: 'FORBIDDEN', message: 'Origin not allowed by CORS policy.' },
+    });
+  });
 });

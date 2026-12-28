@@ -395,25 +395,38 @@ export function createApiApp(options: ApiServerOptions = {}): express.Express {
     }),
   );
   app.use(
-    cors({
-      origin(origin, callback) {
-        if (!origin) return callback(null, true);
-        if (
-          origin.startsWith('http://localhost:') ||
-          origin.startsWith('http://127.0.0.1:') ||
-          origin === 'https://localhost' ||
-          origin === 'http://localhost' ||
-          origin === 'capacitor://localhost' ||
-          allowedOrigins.includes('*') ||
-          allowedOrigins.includes(origin)
-        ) {
-          return callback(null, true);
-        }
-        return callback(new AppServiceError('FORBIDDEN', 'Origin not allowed by CORS policy.'));
-      },
-      credentials: false,
-      allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
-      methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    cors((req, callback) => {
+      const origin = req.headers.origin;
+      const host = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+        .split(',')[0]
+        .trim();
+      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
+        .split(',')[0]
+        .trim();
+      const selfOrigin = host ? `${proto}://${host}` : '';
+
+      const isAllowed =
+        !origin ||
+        (selfOrigin && origin === selfOrigin) ||
+        origin.startsWith('http://localhost:') ||
+        origin.startsWith('http://127.0.0.1:') ||
+        origin === 'https://localhost' ||
+        origin === 'http://localhost' ||
+        origin === 'capacitor://localhost' ||
+        allowedOrigins.includes('*') ||
+        allowedOrigins.includes(origin);
+
+      if (isAllowed) {
+        callback(null, {
+          origin: true,
+          credentials: false,
+          allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
+          methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+        });
+        return;
+      }
+
+      callback(new AppServiceError('FORBIDDEN', 'Origin not allowed by CORS policy.'));
     }),
   );
   app.use(express.json({ limit: '5mb' }));
@@ -1224,6 +1237,13 @@ export function createApiApp(options: ApiServerOptions = {}): express.Express {
       ok: false,
       error: { code: 'NOT_FOUND', message: 'API endpoint not found.' },
     } satisfies ApiResult<never>);
+  });
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const formatted = formatApiError(err);
+    if (!res.headersSent) {
+      res.status(formatted.status).json(formatted.body);
+    }
   });
 
   return app;
