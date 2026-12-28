@@ -1,0 +1,25 @@
+{
+  "name": "GARUDA PACKS — Stock & Accounts",
+  "short_name": "GARUDA PACKS",
+  "description": "View-only mobile companion for GARUDA PACKS wholesale stock, prices, receivables, and reports.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F8F9F4",
+  "theme_color": "#34452A",
+  "icons": [
+    {
+      "src": "./pwa-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -63,11 +63,35 @@ export interface TokenStore {
   setToken: (token: string | null) => Promise<void> | void;
 }
 
+const WEB_SESSION_STORAGE_KEY = 'garuda_pwa_session_token';
 let inMemoryWebToken: string | null = null;
 let webTokenStore: TokenStore = {
-  getToken: () => inMemoryWebToken,
+  getToken: () => {
+    if (inMemoryWebToken) return inMemoryWebToken;
+    try {
+      if (typeof window !== 'undefined' && window.location?.protocol?.startsWith('http')) {
+        const stored = window.sessionStorage?.getItem(WEB_SESSION_STORAGE_KEY) || null;
+        inMemoryWebToken = stored;
+        return stored;
+      }
+    } catch {
+      // Ignore private browsing sessionStorage restrictions
+    }
+    return null;
+  },
   setToken: (token) => {
     inMemoryWebToken = token;
+    try {
+      if (typeof window !== 'undefined' && window.location?.protocol?.startsWith('http')) {
+        if (token) {
+          window.sessionStorage?.setItem(WEB_SESSION_STORAGE_KEY, token);
+        } else {
+          window.sessionStorage?.removeItem(WEB_SESSION_STORAGE_KEY);
+        }
+      }
+    } catch {
+      // Ignore sessionStorage restrictions
+    }
   },
 };
 

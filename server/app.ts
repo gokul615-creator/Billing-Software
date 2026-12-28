@@ -348,18 +348,52 @@ async function executeWithIdempotency<T>(
 export interface ApiServerOptions {
   corsOrigins?: string[];
   backupsDir?: string;
+  staticDir?: string | null;
+}
+
+function resolveStaticWebDir(option?: string | null): string | null {
+  if (option === null) return null;
+  const candidates = option
+    ? [path.resolve(option)]
+    : [path.resolve(process.cwd(), 'dist'), path.resolve(__dirname, '../../dist')];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'index.html'))) {
+      return dir;
+    }
+  }
+  return null;
 }
 
 export function createApiApp(options: ApiServerOptions = {}): express.Express {
   const app = express();
   const backupsDir = options.backupsDir ?? process.env.BACKUPS_DIR ?? '';
+  const staticWebDir = resolveStaticWebDir(options.staticDir);
   const allowedOrigins = (
     options.corsOrigins ??
     (process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(',').map((s) => s.trim()) : [])
   ).filter(Boolean);
 
   app.set('trust proxy', 1);
-  app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:', 'blob:'],
+          fontSrc: ["'self'", 'data:'],
+          connectSrc: ["'self'", 'https:'],
+          workerSrc: ["'self'"],
+          manifestSrc: ["'self'"],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+        },
+      },
+    }),
+  );
   app.use(
     cors({
       origin(origin, callback) {
@@ -1149,6 +1183,37 @@ export function createApiApp(options: ApiServerOptions = {}): express.Express {
       error: { code: 'FORBIDDEN', message: 'Supplier information is private and disabled.' },
     } satisfies ApiResult<never>);
   });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'API endpoint not found.' },
+    } satisfies ApiResult<never>);
+  });
+
+  if (staticWebDir) {
+    app.use(
+      express.static(staticWebDir, {
+        setHeaders(res, filePath) {
+          const base = path.basename(filePath);
+          if (base === 'sw.js' || base === 'index.html' || base === 'manifest.webmanifest') {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      }),
+    );
+
+    app.get(/^\/(?!api\/).*/, (req, res, next) => {
+      if (!req.accepts('html')) {
+        next();
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(path.join(staticWebDir, 'index.html'));
+    });
+  }
 
   app.use((_req, res) => {
     res.status(404).json({

@@ -3,16 +3,37 @@
 @tailwind utilities;
 
 @layer base {
-  html,
+  :root {
+    --target-size: 24px;
+  }
+
+  @media (pointer: coarse) {
+    :root {
+      --target-size: 44px;
+    }
+  }
+
+  html {
+    min-height: 100%;
+    scroll-padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+    background-color: #F8F9F4;
+  }
+
   body,
   #root {
-    height: 100%;
-    overflow: hidden;
+    min-height: 100dvh;
     background-color: #F8F9F4;
     color: #283226;
     font-family: 'Manrope', 'Segoe UI', system-ui, -apple-system, sans-serif;
     font-size: 14px;
     line-height: 1.5;
+    overflow-wrap: break-word;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
   }
 
   /* Equal-width digits for amounts and quantities */

@@ -122,11 +122,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             </li>
             <li className="flex items-center gap-2.5">
               <CheckCircle2 strokeWidth={1.75} className="h-[18px] w-[18px] shrink-0 text-olive-brass" />
-              <span>100% local SQLite database with encrypted account sessions</span>
+              <span>Cloud PostgreSQL database with encrypted account sessions</span>
             </li>
           </ul>
           <p className="text-[12px] text-white/55">
-            Offline Desktop Application • Your business records stay strictly on this PC.
+            GARUDA PACKS • Role-based billing desktop &amp; mobile companion.
           </p>
         </div>
       </div>

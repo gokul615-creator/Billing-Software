@@ -5,6 +5,11 @@ import { AuthUserDTO } from '@shared/types/api';
 import { Button } from './components/ui/Button';
 import { Modal } from './components/ui/Modal';
 import { AppShell, NAV_ITEMS, NavKey } from './components/layout/AppShell';
+import { MOBILE_NAV_ITEMS, MobileAppShell, MobileNavKey } from './components/mobile/MobileAppShell';
+import { MobileDashboardView } from './components/mobile/MobileDashboardView';
+import { MobileReceivablesView } from './components/mobile/MobileReceivablesView';
+import { MobileReportsView } from './components/mobile/MobileReportsView';
+import { MobileStockView } from './components/mobile/MobileStockView';
 import { ToastProvider, useToast } from './hooks/useToast';
 import {
   apiClient,
@@ -67,6 +72,8 @@ const AppContent: React.FC = () => {
   const [savingServerUrl, setSavingServerUrl] = useState(false);
 
   const [activeNav, setActiveNav] = useState<NavKey>('dashboard');
+  const [mobileNav, setMobileNav] = useState<MobileNavKey>('dashboard');
+  const isMobileWebMode = !hasDesktopBridge() && isBrowserWebRuntime();
   const [openNewInvoice, setOpenNewInvoice] = useState(false);
   const [openNewProduct, setOpenNewProduct] = useState(false);
   const [openNewCustomer, setOpenNewCustomer] = useState(false);
@@ -136,6 +143,7 @@ const AppContent: React.FC = () => {
     setCurrentUser(user);
     setNeedsInitialAdminSetup(false);
     setActiveNav('dashboard');
+    setMobileNav('dashboard');
     await loadSettingsSummary();
   };
 
@@ -285,6 +293,56 @@ const AppContent: React.FC = () => {
         logoDataUrl={logoDataUrl}
         onAuthenticated={handleAuthenticated}
       />
+    );
+  }
+
+  const handleMobileNavigate = useCallback(
+    (target: MobileNavKey) => {
+      if (!currentUser) return;
+      const item = MOBILE_NAV_ITEMS.find((n) => n.key === target);
+      if (!item || !hasPermission(currentUser.role, item.permission)) {
+        toast.error('Access denied: your account does not have permission for this section.');
+        return;
+      }
+      setMobileNav(target);
+    },
+    [currentUser, toast],
+  );
+
+  if (isMobileWebMode) {
+    const mobileNavDef = MOBILE_NAV_ITEMS.find((n) => n.key === mobileNav);
+    const safeMobileNav: MobileNavKey =
+      mobileNavDef && hasPermission(currentUser.role, mobileNavDef.permission)
+        ? mobileNav
+        : 'dashboard';
+
+    const renderMobileView = () => {
+      switch (safeMobileNav) {
+        case 'dashboard':
+          return <MobileDashboardView onNavigate={handleMobileNavigate} />;
+        case 'stock':
+          return <MobileStockView currentUser={currentUser} />;
+        case 'receivables':
+          return <MobileReceivablesView />;
+        case 'reports':
+          return <MobileReportsView currentUser={currentUser} />;
+      }
+    };
+
+    return (
+      <MobileAppShell
+        activeNav={safeMobileNav}
+        onNavigate={handleMobileNavigate}
+        onLogout={() => void handleLogout()}
+        currentUser={currentUser}
+        businessName={businessName}
+        logoDataUrl={logoDataUrl}
+        networkOffline={networkOffline}
+        networkMessage={networkMessage}
+        onRetryConnection={() => void loadSettingsSummary()}
+      >
+        {renderMobileView()}
+      </MobileAppShell>
     );
   }
 
