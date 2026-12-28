@@ -19,7 +19,7 @@ import {
   lockProductsForUpdate,
   withPgRetry,
 } from '../database/concurrency';
-import { AppServiceError } from '../ipc/utils';
+import { AppServiceError } from '../../shared/errors';
 
 type InvoiceWithItems = Prisma.SalesInvoiceGetPayload<{
   include: { items: true };

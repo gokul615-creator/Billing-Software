@@ -2,7 +2,7 @@ import { ProductDTO, StockMovementDTO } from '../../shared/types/api';
 import { toPaiseNumber } from '../../shared/utils/currency';
 import { getDb } from '../database/client';
 import { lockProductsForUpdate, withPgRetry } from '../database/concurrency';
-import { AppServiceError } from '../ipc/utils';
+import { AppServiceError } from '../../shared/errors';
 import { mapProduct } from './product.service';
 
 export const inventoryService = {

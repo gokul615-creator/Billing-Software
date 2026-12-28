@@ -1,6 +1,6 @@
 import { CategoryDTO } from '../../shared/types/api';
 import { getDb } from '../database/client';
-import { AppServiceError } from '../ipc/utils';
+import { AppServiceError } from '../../shared/errors';
 
 export const categoryService = {
   async list(): Promise<CategoryDTO[]> {

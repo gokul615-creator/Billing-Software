@@ -4,7 +4,7 @@ import { CustomerDTO } from '../../shared/types/api';
 import { toPaiseNumber } from '../../shared/utils/currency';
 import { PriceType } from '../../shared/utils/gst';
 import { getDb } from '../database/client';
-import { AppServiceError } from '../ipc/utils';
+import { AppServiceError } from '../../shared/errors';
 
 interface CustomerAggregates {
   totalSalesPaise: number;

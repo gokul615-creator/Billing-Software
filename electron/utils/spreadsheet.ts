@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { AppServiceError } from '../ipc/utils';
+import { AppServiceError } from '../../shared/errors';
 
 export interface RawSpreadsheetRow {
   rowNumber: number;

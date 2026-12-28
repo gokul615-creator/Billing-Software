@@ -3,7 +3,7 @@ import { getStateNameByCode } from '../../shared/constants/gst';
 import { SupplierDTO } from '../../shared/types/api';
 import { toPaiseNumber } from '../../shared/utils/currency';
 import { getDb } from '../database/client';
-import { AppServiceError } from '../ipc/utils';
+import { AppServiceError } from '../../shared/errors';
 
 interface SupplierAggregates {
   totalPurchasesPaise: number;

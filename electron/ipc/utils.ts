@@ -1,21 +1,12 @@
 import { ipcMain, IpcMainInvokeEvent } from 'electron';
 import { z, ZodError, ZodType } from 'zod';
 import { hasPermission, Permission } from '../../shared/constants/permissions';
+import { AppServiceError } from '../../shared/errors';
 import { ApiResult, AuthUserDTO } from '../../shared/types/api';
 import { authService } from '../security/auth.service';
 import { logger } from '../utils/logger';
 
-export class AppServiceError extends Error {
-  public readonly code: string;
-  public readonly details?: unknown;
-
-  constructor(code: string, message: string, details?: unknown) {
-    super(message);
-    this.name = 'AppServiceError';
-    this.code = code;
-    this.details = details;
-  }
-}
+export { AppServiceError };
 
 function handleIpcError(channel: string, error: unknown): ApiResult<never> {
   if (error instanceof ZodError) {

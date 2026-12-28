@@ -5,7 +5,7 @@ import { User } from '@prisma/client';
 import { getPermissionsForRole, UserRole } from '../../shared/constants/permissions';
 import { AuthStatusDTO, AuthUserDTO, EmployeeDTO } from '../../shared/types/api';
 import { getDb } from '../database/client';
-import { AppServiceError } from '../ipc/utils';
+import { AppServiceError } from '../../shared/errors';
 import { logger } from '../utils/logger';
 import { hashPassword, verifyPassword } from './password';
 

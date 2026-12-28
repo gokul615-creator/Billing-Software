@@ -10,7 +10,7 @@ import {
 import { rupeesToPaise, toPaiseNumber } from '../../shared/utils/currency';
 import { GstMode } from '../../shared/utils/gst';
 import { getDb } from '../database/client';
-import { AppServiceError } from '../ipc/utils';
+import { AppServiceError } from '../../shared/errors';
 import { RawSpreadsheetRow, readSpreadsheetBuffer, readSpreadsheetData } from '../utils/spreadsheet';
 
 function normalizeHeader(h: string): string {

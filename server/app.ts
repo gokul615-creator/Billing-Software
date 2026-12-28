@@ -44,7 +44,7 @@ import {
 import { ApiResult, AuthUserDTO } from '../shared/types/api';
 import { buildCsvContent } from '../shared/utils/csv';
 import { getDb } from '../electron/database/client';
-import { AppServiceError } from '../electron/ipc/utils';
+import { AppServiceError } from '../shared/errors';
 import { authService, SessionClientType } from '../electron/security/auth.service';
 import { backupService } from '../electron/services/backup.service';
 import { categoryService } from '../electron/services/category.service';

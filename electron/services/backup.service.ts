@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client';
 import { BackupLogDTO } from '../../shared/types/api';
 import { toPaiseNumber } from '../../shared/utils/currency';
 import { getDb } from '../database/client';
-import { AppServiceError } from '../ipc/utils';
+import { AppServiceError } from '../../shared/errors';
 import { logger } from '../utils/logger';
 
 const SNAPSHOT_FORMAT = 'GARUDA_PACKS_JSON_BACKUP_V1' as const;

@@ -5,7 +5,7 @@ services:
     region: singapore
     plan: free
     branch: main
-    buildCommand: npm ci --include=dev && npx prisma generate && npm run build:server
+    buildCommand: ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --include=dev && npx prisma generate && npm run build:server
     startCommand: npm run start:server
     healthCheckPath: /api/v1/health
     envVars:

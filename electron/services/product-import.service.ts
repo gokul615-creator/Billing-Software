@@ -29,7 +29,7 @@ import {
   parseStrictRupeesToPaise,
 } from '../../shared/utils/product-import';
 import { getDb } from '../database/client';
-import { AppServiceError } from '../ipc/utils';
+import { AppServiceError } from '../../shared/errors';
 import {
   normalizeSpreadsheetHeader,
   RawSpreadsheetRow,
