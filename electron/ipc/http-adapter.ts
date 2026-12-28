@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, dialog, ipcMain, shell } from 'electron';
+import { app, dialog, ipcMain, net, shell } from 'electron';
 import {
   ApiResult,
   AppInfoDTO,
@@ -35,6 +35,36 @@ function buildQuery(params: Record<string, unknown> | undefined): string {
   return str ? `?${str}` : '';
 }
 
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  method: string,
+): Promise<Response> {
+  const maxAttempts = method === 'GET' ? 3 : 1;
+  let lastError: unknown = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const response = await net.fetch(url, init);
+      if (
+        attempt < maxAttempts &&
+        (response.status === 502 || response.status === 503 || response.status === 504)
+      ) {
+        await new Promise((r) => setTimeout(r, 2000 * attempt));
+        continue;
+      }
+      return response;
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
+      }
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(String(lastError || 'Network error'));
+}
+
 async function callServerApi<T>(
   userDataDir: string,
   method: string,
@@ -63,15 +93,19 @@ async function callServerApi<T>(
   }
 
   try {
-    const response = await fetch(`${apiBaseUrl}${endpointPath}`, {
+    const response = await fetchWithRetry(
+      `${apiBaseUrl}${endpointPath}`,
+      {
+        method,
+        headers,
+        body: options.formData
+          ? options.formData
+          : options.body !== undefined
+            ? JSON.stringify(options.body)
+            : undefined,
+      },
       method,
-      headers,
-      body: options.formData
-        ? options.formData
-        : options.body !== undefined
-          ? JSON.stringify(options.body)
-          : undefined,
-    });
+    );
 
     if (options.rawResponse === 'text') {
       if (!response.ok) {
@@ -101,6 +135,27 @@ async function callServerApi<T>(
       return { ok: true, data: Buffer.from(arrBuf) as unknown as T };
     }
 
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        return {
+          ok: false,
+          error: {
+            code: 'NETWORK_ERROR',
+            message:
+              'GARUDA PACKS server is waking up on Render (takes ~50s on free plan). Please click Retry in a few seconds.',
+          },
+        };
+      }
+      return {
+        ok: false,
+        error: {
+          code: 'NETWORK_ERROR',
+          message: `Unexpected server response (HTTP ${response.status}). Check Server URL.`,
+        },
+      };
+    }
+
     const parsed = (await response.json()) as ApiResult<T>;
     if (!parsed.ok && parsed.error?.code === 'UNAUTHORIZED' && memoryToken) {
       memoryToken = null;
@@ -108,15 +163,17 @@ async function callServerApi<T>(
     }
     return parsed;
   } catch (error) {
+    const errText = error instanceof Error ? error.message : String(error);
     logger.warn('Desktop HTTP API request failed', {
       endpointPath,
-      error: error instanceof Error ? error.message : String(error),
+      apiBaseUrl,
+      error: errText,
     });
     return {
       ok: false,
       error: {
         code: 'NETWORK_ERROR',
-        message: 'Cannot reach GARUDA PACKS server. Check your internet connection or Server URL.',
+        message: `Cannot reach GARUDA PACKS server (${errText}). Check internet connection or Server URL.`,
       },
     };
   }
