@@ -174,6 +174,19 @@ const AppContent: React.FC = () => {
     [currentUser, toast],
   );
 
+  const handleMobileNavigate = useCallback(
+    (target: MobileNavKey) => {
+      if (!currentUser) return;
+      const item = MOBILE_NAV_ITEMS.find((n) => n.key === target);
+      if (!item || !hasPermission(currentUser.role, item.permission)) {
+        toast.error('Access denied: your account does not have permission for this section.');
+        return;
+      }
+      setMobileNav(target);
+    },
+    [currentUser, toast],
+  );
+
   useEffect(() => {
     if (!currentUser) return;
     const onGlobalKeyDown = (e: KeyboardEvent) => {
@@ -295,19 +308,6 @@ const AppContent: React.FC = () => {
       />
     );
   }
-
-  const handleMobileNavigate = useCallback(
-    (target: MobileNavKey) => {
-      if (!currentUser) return;
-      const item = MOBILE_NAV_ITEMS.find((n) => n.key === target);
-      if (!item || !hasPermission(currentUser.role, item.permission)) {
-        toast.error('Access denied: your account does not have permission for this section.');
-        return;
-      }
-      setMobileNav(target);
-    },
-    [currentUser, toast],
-  );
 
   if (isMobileWebMode) {
     const mobileNavDef = MOBILE_NAV_ITEMS.find((n) => n.key === mobileNav);
