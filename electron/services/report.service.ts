@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import {
   GstReportDTO,
+  ProfitLossCategorySliceDTO,
+  ProfitLossMonthlyPointDTO,
+  ProfitLossProductRowDTO,
+  ProfitLossReportDTO,
+  ProfitLossSummaryDTO,
   PurchaseReportDTO,
   SalesPriceSplitSummaryDTO,
   SalesReportDTO,
@@ -8,9 +13,29 @@ import {
 } from '../../shared/types/api';
 import { buildCsvContent } from '../../shared/utils/csv';
 import { formatIstPeriodKey } from '../../shared/utils/ist-date';
+import { getDb } from '../database/client';
 import { invoiceService } from './invoice.service';
 import { productService } from './product.service';
 import { purchaseService } from './purchase.service';
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatMonthLabel(ym: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(ym);
+  if (!match) return ym;
+  const idx = Number(match[2]) - 1;
+  return `${MONTH_NAMES[idx] ?? match[2]} ${match[1]}`;
+}
+
+function computeLineCostPaise(costPerUnitPaise: number, qtyMilli: number): number {
+  if (costPerUnitPaise <= 0 || qtyMilli <= 0) return 0;
+  return Number((BigInt(costPerUnitPaise) * BigInt(qtyMilli) + 500n) / 1000n);
+}
+
+function computeMarginBps(profitPaise: number, revenuePaise: number): number {
+  if (revenuePaise <= 0) return 0;
+  return Math.round((profitPaise * 10000) / revenuePaise);
+}
 
 function formatPeriodKey(iso: string, groupBy: 'DAY' | 'MONTH' | 'YEAR'): string {
   return formatIstPeriodKey(iso, groupBy);
@@ -331,6 +356,255 @@ export const reportService = {
       netGstLiabilityPaise: outwardSupplies.totalTaxPaise - inwardSupplies.totalTaxPaise,
       rateWiseOutward: Array.from(rateMap.values()).sort((a, b) => a.gstBps - b.gstBps),
       hsnSummary: Array.from(hsnMap.values()).sort((a, b) => a.hsnCode.localeCompare(b.hsnCode)),
+    };
+  },
+
+  async profitLoss(input?: { month?: string }): Promise<ProfitLossReportDTO> {
+    const selectedMonth =
+      input?.month && /^\d{4}-(0[1-9]|1[0-2])$/.test(input.month.trim())
+        ? input.month.trim()
+        : formatPeriodKey(new Date().toISOString(), 'MONTH');
+
+    const [allInvoices, productMetaRows] = await Promise.all([
+      invoiceService.list({ status: 'FINALIZED' }),
+      getDb().product.findMany({
+        select: { id: true, category: { select: { name: true } } },
+      }),
+    ]);
+
+    const categoryByProductId = new Map<number, string>();
+    for (const p of productMetaRows) {
+      categoryByProductId.set(p.id, p.category?.name || 'Uncategorized');
+    }
+
+    const emptySummary = (): ProfitLossSummaryDTO => ({
+      invoiceCount: 0,
+      soldQtyCount: 0,
+      revenueExclGstPaise: 0,
+      gstCollectedPaise: 0,
+      grossInvoiceTotalPaise: 0,
+      purchaseCostPaise: 0,
+      netProfitPaise: 0,
+      marginBps: 0,
+      profitableProductCount: 0,
+      lossProductCount: 0,
+      missingCostLineCount: 0,
+    });
+
+    const monthSummary = emptySummary();
+    const lifetimeSummary = emptySummary();
+
+    const monthlyMap = new Map<
+      string,
+      {
+        month: string;
+        invoiceCount: number;
+        revenueExclGstPaise: number;
+        purchaseCostPaise: number;
+      }
+    >();
+
+    const productMap = new Map<
+      number,
+      {
+        productId: number;
+        productName: string;
+        sku: string;
+        categoryName: string;
+        unit: string;
+        monthQtyMilli: number;
+        monthRevenueExclGstPaise: number;
+        monthPurchaseCostPaise: number;
+        lifetimeQtyMilli: number;
+        lifetimeRevenueExclGstPaise: number;
+        lifetimePurchaseCostPaise: number;
+        hasMissingCost: boolean;
+      }
+    >();
+
+    const categoryMap = new Map<
+      string,
+      {
+        categoryName: string;
+        monthRevenueExclGstPaise: number;
+        monthPurchaseCostPaise: number;
+        lifetimeRevenueExclGstPaise: number;
+        lifetimePurchaseCostPaise: number;
+      }
+    >();
+
+    const monthSet = new Set<string>([selectedMonth]);
+
+    for (const inv of allInvoices) {
+      const invMonth = formatPeriodKey(inv.invoiceDate, 'MONTH');
+      monthSet.add(invMonth);
+      const isSelectedMonth = invMonth === selectedMonth;
+
+      lifetimeSummary.invoiceCount += 1;
+      lifetimeSummary.grossInvoiceTotalPaise += inv.grandTotalPaise;
+      if (isSelectedMonth) {
+        monthSummary.invoiceCount += 1;
+        monthSummary.grossInvoiceTotalPaise += inv.grandTotalPaise;
+      }
+
+      const mBucket = monthlyMap.get(invMonth) ?? {
+        month: invMonth,
+        invoiceCount: 0,
+        revenueExclGstPaise: 0,
+        purchaseCostPaise: 0,
+      };
+      mBucket.invoiceCount += 1;
+
+      for (const item of inv.items) {
+        const lineRev = item.taxablePaise;
+        const lineGst = item.totalTaxPaise;
+        const lineCost = computeLineCostPaise(item.costPricePaiseSnapshot, item.qtyMilli);
+        const missingCost = item.costPricePaiseSnapshot <= 0 && item.qtyMilli > 0;
+        const catName = categoryByProductId.get(item.productId) || 'Uncategorized';
+
+        lifetimeSummary.soldQtyCount += item.qtyMilli;
+        lifetimeSummary.revenueExclGstPaise += lineRev;
+        lifetimeSummary.gstCollectedPaise += lineGst;
+        lifetimeSummary.purchaseCostPaise += lineCost;
+        if (missingCost) lifetimeSummary.missingCostLineCount += 1;
+
+        if (isSelectedMonth) {
+          monthSummary.soldQtyCount += item.qtyMilli;
+          monthSummary.revenueExclGstPaise += lineRev;
+          monthSummary.gstCollectedPaise += lineGst;
+          monthSummary.purchaseCostPaise += lineCost;
+          if (missingCost) monthSummary.missingCostLineCount += 1;
+        }
+
+        mBucket.revenueExclGstPaise += lineRev;
+        mBucket.purchaseCostPaise += lineCost;
+
+        const pRow = productMap.get(item.productId) ?? {
+          productId: item.productId,
+          productName: item.productName,
+          sku: item.sku,
+          categoryName: catName,
+          unit: item.unit,
+          monthQtyMilli: 0,
+          monthRevenueExclGstPaise: 0,
+          monthPurchaseCostPaise: 0,
+          lifetimeQtyMilli: 0,
+          lifetimeRevenueExclGstPaise: 0,
+          lifetimePurchaseCostPaise: 0,
+          hasMissingCost: false,
+        };
+        pRow.lifetimeQtyMilli += item.qtyMilli;
+        pRow.lifetimeRevenueExclGstPaise += lineRev;
+        pRow.lifetimePurchaseCostPaise += lineCost;
+        if (missingCost) pRow.hasMissingCost = true;
+        if (isSelectedMonth) {
+          pRow.monthQtyMilli += item.qtyMilli;
+          pRow.monthRevenueExclGstPaise += lineRev;
+          pRow.monthPurchaseCostPaise += lineCost;
+        }
+        productMap.set(item.productId, pRow);
+
+        const cRow = categoryMap.get(catName) ?? {
+          categoryName: catName,
+          monthRevenueExclGstPaise: 0,
+          monthPurchaseCostPaise: 0,
+          lifetimeRevenueExclGstPaise: 0,
+          lifetimePurchaseCostPaise: 0,
+        };
+        cRow.lifetimeRevenueExclGstPaise += lineRev;
+        cRow.lifetimePurchaseCostPaise += lineCost;
+        if (isSelectedMonth) {
+          cRow.monthRevenueExclGstPaise += lineRev;
+          cRow.monthPurchaseCostPaise += lineCost;
+        }
+        categoryMap.set(catName, cRow);
+      }
+
+      monthlyMap.set(invMonth, mBucket);
+    }
+
+    const productBreakdown: ProfitLossProductRowDTO[] = Array.from(productMap.values())
+      .map((p) => {
+        const monthProfit = p.monthRevenueExclGstPaise - p.monthPurchaseCostPaise;
+        const lifeProfit = p.lifetimeRevenueExclGstPaise - p.lifetimePurchaseCostPaise;
+        if (p.monthQtyMilli > 0) {
+          if (monthProfit >= 0) monthSummary.profitableProductCount += 1;
+          else monthSummary.lossProductCount += 1;
+        }
+        if (p.lifetimeQtyMilli > 0) {
+          if (lifeProfit >= 0) lifetimeSummary.profitableProductCount += 1;
+          else lifetimeSummary.lossProductCount += 1;
+        }
+        return {
+          productId: p.productId,
+          productName: p.productName,
+          sku: p.sku,
+          categoryName: p.categoryName,
+          unit: p.unit,
+          monthQtyMilli: p.monthQtyMilli,
+          monthRevenueExclGstPaise: p.monthRevenueExclGstPaise,
+          monthPurchaseCostPaise: p.monthPurchaseCostPaise,
+          monthNetProfitPaise: monthProfit,
+          monthMarginBps: computeMarginBps(monthProfit, p.monthRevenueExclGstPaise),
+          lifetimeQtyMilli: p.lifetimeQtyMilli,
+          lifetimeRevenueExclGstPaise: p.lifetimeRevenueExclGstPaise,
+          lifetimePurchaseCostPaise: p.lifetimePurchaseCostPaise,
+          lifetimeNetProfitPaise: lifeProfit,
+          lifetimeMarginBps: computeMarginBps(lifeProfit, p.lifetimeRevenueExclGstPaise),
+          hasMissingCost: p.hasMissingCost,
+        };
+      })
+      .sort((a, b) => b.lifetimeNetProfitPaise - a.lifetimeNetProfitPaise);
+
+    monthSummary.netProfitPaise = monthSummary.revenueExclGstPaise - monthSummary.purchaseCostPaise;
+    monthSummary.marginBps = computeMarginBps(
+      monthSummary.netProfitPaise,
+      monthSummary.revenueExclGstPaise,
+    );
+    lifetimeSummary.netProfitPaise =
+      lifetimeSummary.revenueExclGstPaise - lifetimeSummary.purchaseCostPaise;
+    lifetimeSummary.marginBps = computeMarginBps(
+      lifetimeSummary.netProfitPaise,
+      lifetimeSummary.revenueExclGstPaise,
+    );
+
+    const monthlySeries: ProfitLossMonthlyPointDTO[] = Array.from(monthlyMap.values())
+      .sort((a, b) => a.month.localeCompare(b.month))
+      .map((m) => {
+        const profit = m.revenueExclGstPaise - m.purchaseCostPaise;
+        return {
+          month: m.month,
+          label: formatMonthLabel(m.month),
+          invoiceCount: m.invoiceCount,
+          revenueExclGstPaise: m.revenueExclGstPaise,
+          purchaseCostPaise: m.purchaseCostPaise,
+          netProfitPaise: profit,
+          marginBps: computeMarginBps(profit, m.revenueExclGstPaise),
+        };
+      });
+
+    const categoryBreakdown: ProfitLossCategorySliceDTO[] = Array.from(categoryMap.values())
+      .map((c) => ({
+        categoryName: c.categoryName,
+        monthRevenueExclGstPaise: c.monthRevenueExclGstPaise,
+        monthPurchaseCostPaise: c.monthPurchaseCostPaise,
+        monthNetProfitPaise: c.monthRevenueExclGstPaise - c.monthPurchaseCostPaise,
+        lifetimeRevenueExclGstPaise: c.lifetimeRevenueExclGstPaise,
+        lifetimePurchaseCostPaise: c.lifetimePurchaseCostPaise,
+        lifetimeNetProfitPaise: c.lifetimeRevenueExclGstPaise - c.lifetimePurchaseCostPaise,
+      }))
+      .sort((a, b) => b.lifetimeNetProfitPaise - a.lifetimeNetProfitPaise);
+
+    const availableMonths = Array.from(monthSet).sort((a, b) => b.localeCompare(a));
+
+    return {
+      selectedMonth,
+      availableMonths,
+      monthSummary,
+      lifetimeSummary,
+      monthlySeries,
+      productBreakdown,
+      categoryBreakdown,
     };
   },
 

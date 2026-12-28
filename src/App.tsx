@@ -7,6 +7,7 @@ import { Modal } from './components/ui/Modal';
 import { AppShell, NAV_ITEMS, NavKey } from './components/layout/AppShell';
 import { MOBILE_NAV_ITEMS, MobileAppShell, MobileNavKey } from './components/mobile/MobileAppShell';
 import { MobileDashboardView } from './components/mobile/MobileDashboardView';
+import { MobileProfitLossView } from './components/mobile/MobileProfitLossView';
 import { MobileReceivablesView } from './components/mobile/MobileReceivablesView';
 import { MobileReportsView } from './components/mobile/MobileReportsView';
 import { MobileStockView } from './components/mobile/MobileStockView';
@@ -24,6 +25,7 @@ import { EmployeesPage } from './pages/EmployeesPage';
 import { LoginPage } from './pages/LoginPage';
 import { PaymentsPage } from './pages/PaymentsPage';
 import { ProductsPage } from './pages/ProductsPage';
+import { ProfitLossPage } from './pages/ProfitLossPage';
 import { PurchasesPage } from './pages/PurchasesPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -326,6 +328,12 @@ const AppContent: React.FC = () => {
           return <MobileReceivablesView />;
         case 'reports':
           return <MobileReportsView currentUser={currentUser} />;
+        case 'profitLoss':
+          return hasPermission(currentUser.role, 'profit.view') ? (
+            <MobileProfitLossView />
+          ) : (
+            <MobileDashboardView onNavigate={handleMobileNavigate} />
+          );
       }
     };
 
@@ -407,6 +415,8 @@ const AppContent: React.FC = () => {
         return <PaymentsPage currentUser={currentUser} />;
       case 'reports':
         return <ReportsPage />;
+      case 'profitLoss':
+        return hasPermission(currentUser.role, 'profit.view') ? <ProfitLossPage /> : null;
       case 'employees':
         return hasPermission(currentUser.role, 'employees.manage') ? (
           <EmployeesPage currentUser={currentUser} />

@@ -386,6 +386,16 @@ export const reportDateRangeSchema = z.object({
   groupBy: z.enum(['DAY', 'MONTH', 'YEAR']).optional().default('DAY'),
 });
 
+export const profitLossFilterSchema = z
+  .object({
+    month: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Month must be in YYYY-MM format')
+      .optional(),
+  })
+  .optional();
+
 export const exportCsvSchema = z.object({
   defaultFileName: z.string().trim().min(1).max(120),
   headers: z.array(z.string()),

@@ -26,6 +26,7 @@ export type Permission =
   | 'payments.create'
   | 'payments.void'
   | 'reports.view'
+  | 'profit.view'
   | 'settings.manage'
   | 'backup.create'
   | 'backup.restore'
@@ -59,6 +60,7 @@ const ADMIN_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'payments.create',
   'payments.void',
   'reports.view',
+  'profit.view',
   'settings.manage',
   'backup.create',
   'backup.restore',
@@ -87,8 +89,8 @@ const EMPLOYEE_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'reports.view',
   // Explicitly excluded:
   // billing.applyDiscount, products.delete, customers.delete, categories.manage,
-  // stock.adjust, payments.void, settings.manage, backup.create, backup.restore,
-  // employees.manage, suppliers.view, suppliers.manage
+  // stock.adjust, payments.void, profit.view, settings.manage, backup.create,
+  // backup.restore, employees.manage, suppliers.view, suppliers.manage
 ]);
 
 export const ROLE_PERMISSION_MAP: Record<UserRole, ReadonlySet<Permission>> = {

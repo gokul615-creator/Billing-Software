@@ -16,6 +16,7 @@ import {
   ProductDTO,
   ProductImportApplyResultDTO,
   ProductImportPreviewDTO,
+  ProfitLossReportDTO,
   PurchaseDTO,
   PurchaseReportDTO,
   SalesInvoiceDTO,
@@ -644,6 +645,10 @@ export const apiClient: ElectronApi = {
       isDesktopBridgeAvailable()
         ? wrapDesktop(window.api.reports.gst(range))
         : webFetch<GstReportDTO>('GET', `/api/v1/reports/gst${makeQuery(range)}`),
+    profitLoss: (filter) =>
+      isDesktopBridgeAvailable()
+        ? wrapDesktop(window.api.reports.profitLoss(filter))
+        : webFetch<ProfitLossReportDTO>('GET', `/api/v1/reports/profit-loss${makeQuery(filter)}`),
     exportCsv: async (payload) => {
       if (isDesktopBridgeAvailable()) {
         return wrapDesktop(window.api.reports.exportCsv(payload));

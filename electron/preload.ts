@@ -86,6 +86,7 @@ const api: ElectronApi = {
     purchases: (range) => ipcRenderer.invoke('reports:purchases', range),
     stock: () => ipcRenderer.invoke('reports:stock'),
     gst: (range) => ipcRenderer.invoke('reports:gst', range),
+    profitLoss: (filter) => ipcRenderer.invoke('reports:profitLoss', filter),
     exportCsv: (payload) => ipcRenderer.invoke('reports:exportCsv', payload),
     exportPdf: (payload) => ipcRenderer.invoke('reports:exportPdf', payload),
   },

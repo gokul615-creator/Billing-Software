@@ -597,6 +597,9 @@ export function registerHttpAdapterIpcHandlers(userDataDir: string): void {
   registerRemoteChannel<Record<string, unknown>>('reports:gst', (range) =>
     callServerApi(userDataDir, 'GET', `/api/v1/reports/gst${buildQuery(range)}`),
   );
+  registerRemoteChannel<{ month?: string } | undefined>('reports:profitLoss', (filter) =>
+    callServerApi(userDataDir, 'GET', `/api/v1/reports/profit-loss${buildQuery(filter)}`),
+  );
   registerRemoteChannel<{ defaultFileName: string; headers: string[]; rows: unknown[][] }, { filePath: string | null }>(
     'reports:exportCsv',
     async (payload) => {

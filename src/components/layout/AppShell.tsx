@@ -12,6 +12,7 @@ import {
   Receipt,
   Settings,
   ShoppingBag,
+  TrendingUp,
   UserCog,
   Users,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ export type NavKey =
   | 'stock'
   | 'payments'
   | 'reports'
+  | 'profitLoss'
   | 'employees'
   | 'settings';
 
@@ -95,6 +97,13 @@ export const NAV_ITEMS: Array<{
     group: 'Accounts',
     permission: 'reports.view',
     icon: BarChart3,
+  },
+  {
+    key: 'profitLoss',
+    label: 'Profit & Loss',
+    group: 'Accounts',
+    permission: 'profit.view',
+    icon: TrendingUp,
   },
   {
     key: 'employees',

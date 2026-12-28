@@ -5,6 +5,7 @@ import {
   Eye,
   LayoutDashboard,
   LogOut,
+  TrendingUp,
   Users,
   WifiOff,
 } from 'lucide-react';
@@ -12,7 +13,7 @@ import { hasPermission, Permission } from '@shared/constants/permissions';
 import { AuthUserDTO } from '@shared/types/api';
 import { GarudaLogo } from '../common/GarudaLogo';
 
-export type MobileNavKey = 'dashboard' | 'stock' | 'receivables' | 'reports';
+export type MobileNavKey = 'dashboard' | 'stock' | 'receivables' | 'reports' | 'profitLoss';
 
 export const MOBILE_NAV_ITEMS: Array<{
   key: MobileNavKey;
@@ -24,6 +25,7 @@ export const MOBILE_NAV_ITEMS: Array<{
   { key: 'stock', label: 'Stock', permission: 'products.view', icon: Boxes },
   { key: 'receivables', label: 'Dues', permission: 'customers.view', icon: Users },
   { key: 'reports', label: 'Reports', permission: 'reports.view', icon: BarChart3 },
+  { key: 'profitLoss', label: 'P&L', permission: 'profit.view', icon: TrendingUp },
 ];
 
 interface MobileAppShellProps {
@@ -149,7 +151,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => onNavigate(item.key)}
-                className={`relative flex min-h-[48px] min-w-[64px] flex-1 flex-col items-center justify-center gap-0.5 rounded-[8px] px-2 py-1 text-[11px] transition-colors ${
+                className={`relative flex min-h-[48px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-[8px] px-1 py-1 text-[11px] transition-colors ${
                   active
                     ? 'bg-olive-pale font-bold text-olive-dark'
                     : 'font-medium text-olive-muted hover:bg-olive-bg hover:text-olive-ink'

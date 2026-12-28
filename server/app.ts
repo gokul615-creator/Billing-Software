@@ -35,6 +35,7 @@ import {
   productImportApplySchema,
   productListFilterSchema,
   productUpdateSchema,
+  profitLossFilterSchema,
   purchaseCancelSchema,
   purchaseCreateSchema,
   purchaseListFilterSchema,
@@ -1134,6 +1135,17 @@ export function createApiApp(options: ApiServerOptions = {}): express.Express {
         groupBy: req.query.groupBy ?? 'DAY',
       });
       res.json({ ok: true, data: await reportService.gst(range) });
+    }),
+  );
+
+  app.get(
+    '/api/v1/reports/profit-loss',
+    createAuthMiddleware({ permission: 'profit.view', allowOnMobileViewOnly: true }),
+    asyncHandler(async (req, res) => {
+      const filter = parseBody(profitLossFilterSchema, {
+        month: typeof req.query.month === 'string' && req.query.month ? req.query.month : undefined,
+      });
+      res.json({ ok: true, data: await reportService.profitLoss(filter) });
     }),
   );
 

@@ -503,6 +503,69 @@ export interface GstReportDTO {
   }>;
 }
 
+export interface ProfitLossSummaryDTO {
+  invoiceCount: number;
+  soldQtyCount: number;
+  revenueExclGstPaise: number;
+  gstCollectedPaise: number;
+  grossInvoiceTotalPaise: number;
+  purchaseCostPaise: number;
+  netProfitPaise: number;
+  marginBps: number;
+  profitableProductCount: number;
+  lossProductCount: number;
+  missingCostLineCount: number;
+}
+
+export interface ProfitLossMonthlyPointDTO {
+  month: string;
+  label: string;
+  invoiceCount: number;
+  revenueExclGstPaise: number;
+  purchaseCostPaise: number;
+  netProfitPaise: number;
+  marginBps: number;
+}
+
+export interface ProfitLossProductRowDTO {
+  productId: number;
+  productName: string;
+  sku: string;
+  categoryName: string;
+  unit: string;
+  monthQtyMilli: number;
+  monthRevenueExclGstPaise: number;
+  monthPurchaseCostPaise: number;
+  monthNetProfitPaise: number;
+  monthMarginBps: number;
+  lifetimeQtyMilli: number;
+  lifetimeRevenueExclGstPaise: number;
+  lifetimePurchaseCostPaise: number;
+  lifetimeNetProfitPaise: number;
+  lifetimeMarginBps: number;
+  hasMissingCost: boolean;
+}
+
+export interface ProfitLossCategorySliceDTO {
+  categoryName: string;
+  monthRevenueExclGstPaise: number;
+  monthPurchaseCostPaise: number;
+  monthNetProfitPaise: number;
+  lifetimeRevenueExclGstPaise: number;
+  lifetimePurchaseCostPaise: number;
+  lifetimeNetProfitPaise: number;
+}
+
+export interface ProfitLossReportDTO {
+  selectedMonth: string;
+  availableMonths: string[];
+  monthSummary: ProfitLossSummaryDTO;
+  lifetimeSummary: ProfitLossSummaryDTO;
+  monthlySeries: ProfitLossMonthlyPointDTO[];
+  productBreakdown: ProfitLossProductRowDTO[];
+  categoryBreakdown: ProfitLossCategorySliceDTO[];
+}
+
 export type ProductImportMode = 'STANDARD' | 'PRICE_LIST';
 
 export interface ProductImportStandardValidRowDTO {
@@ -722,6 +785,7 @@ export interface ElectronApi {
     purchases: (range: unknown) => Promise<ApiResult<PurchaseReportDTO>>;
     stock: () => Promise<ApiResult<StockReportDTO>>;
     gst: (range: unknown) => Promise<ApiResult<GstReportDTO>>;
+    profitLoss: (filter?: { month?: string }) => Promise<ApiResult<ProfitLossReportDTO>>;
     exportCsv: (payload: unknown) => Promise<ApiResult<{ filePath: string | null }>>;
     exportPdf: (payload: unknown) => Promise<ApiResult<{ filePath: string | null }>>;
   };
