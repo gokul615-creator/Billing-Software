@@ -2,7 +2,8 @@ import { safeStorage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const DEFAULT_API_BASE_URL = process.env.GARUDA_DEFAULT_API_URL || 'http://127.0.0.1:4000';
+const DEFAULT_API_BASE_URL =
+  process.env.GARUDA_DEFAULT_API_URL || 'https://garuda-packs-api.onrender.com';
 
 export function validateApiBaseUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim().replace(/\/+$/, '');

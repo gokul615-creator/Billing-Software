@@ -75,9 +75,24 @@ export function configureWebTokenStore(store: TokenStore): void {
   webTokenStore = store;
 }
 
-const compileTimeApiUrl =
-  (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-    ?.VITE_API_BASE_URL || 'http://127.0.0.1:4000';
+const envApiUrl = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+  ?.VITE_API_BASE_URL;
+
+function resolveDefaultWebApiUrl(): string {
+  if (envApiUrl && envApiUrl.trim()) {
+    return envApiUrl.trim();
+  }
+  if (
+    typeof window !== 'undefined' &&
+    (window.location?.protocol === 'http:' || window.location?.protocol === 'https:') &&
+    window.location.port !== '5173'
+  ) {
+    return window.location.origin;
+  }
+  return 'https://garuda-packs-api.onrender.com';
+}
+
+const compileTimeApiUrl = resolveDefaultWebApiUrl();
 
 let configuredWebApiBaseUrl = compileTimeApiUrl.replace(/\/+$/, '');
 
