@@ -3,7 +3,7 @@ services:
     name: garuda-packs-api
     runtime: node
     region: singapore
-    plan: starter
+    plan: free
     branch: main
     buildCommand: npm ci --include=dev && npx prisma generate && npm run build:server
     startCommand: npm run start:server
