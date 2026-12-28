@@ -1,7 +1,5 @@
-const CACHE_NAME = 'garuda-packs-static-v1';
+const CACHE_NAME = 'garuda-packs-static-v2';
 const PRECACHE_URLS = [
-  './',
-  './index.html',
   './manifest.webmanifest',
   './pwa-192.png',
   './pwa-512.png',
@@ -46,7 +44,7 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-store' })
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();
@@ -78,7 +76,9 @@ self.addEventListener('fetch', (event) => {
         return cached;
       }
       return fetch(request).then((response) => {
-        if (response.ok) {
+        const contentType = response.headers.get('content-type') || '';
+        // Never poison static JS/CSS/font cache with an HTML response
+        if (response.ok && !contentType.includes('text/html')) {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
         }

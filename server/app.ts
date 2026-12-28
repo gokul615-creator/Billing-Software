@@ -1197,7 +1197,7 @@ export function createApiApp(options: ApiServerOptions = {}): express.Express {
         setHeaders(res, filePath) {
           const base = path.basename(filePath);
           if (base === 'sw.js' || base === 'index.html' || base === 'manifest.webmanifest') {
-            res.setHeader('Cache-Control', 'no-cache');
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
           } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           }
@@ -1206,11 +1206,15 @@ export function createApiApp(options: ApiServerOptions = {}): express.Express {
     );
 
     app.get(/^\/(?!api\/).*/, (req, res, next) => {
-      if (!req.accepts('html')) {
+      if (
+        req.path.startsWith('/assets/') ||
+        path.posix.extname(req.path) !== '' ||
+        !req.headers.accept?.includes('text/html')
+      ) {
         next();
         return;
       }
-      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.join(staticWebDir, 'index.html'));
     });
   }
